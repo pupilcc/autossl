@@ -41,6 +41,7 @@ import {
   createCertificate,
   deleteCertificate,
   listCertificates,
+  rekeyCertificate,
   rotateDownloadCode,
 } from "@/lib/backend.server";
 import { getLocale, messages, type Locale } from "@/lib/i18n";
@@ -55,6 +56,15 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => [
 
 export type ActionResult = { ok: boolean; message: string };
 type ActionFetcher = ReturnType<typeof useFetcher<ActionResult>>;
+
+const defaultKeyAlgorithm = "ec-384";
+const keyAlgorithms = [
+  { value: defaultKeyAlgorithm, label: "ECDSA P-384" },
+  { value: "ec-256", label: "ECDSA P-256" },
+  { value: "2048", label: "RSA 2048" },
+  { value: "3072", label: "RSA 3072" },
+  { value: "4096", label: "RSA 4096" },
+];
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const locale = getLocale(request);
@@ -94,14 +104,22 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       const validDomain = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain);
       if (!validDomain) return { ok: false, message: text.invalidDomain };
 
-      await createCertificate(session.token, domain);
+      const algorithm = formData.get("algorithm") ?? defaultKeyAlgorithm;
+      if (typeof algorithm !== "string" || !keyAlgorithms.some(option => option.value === algorithm)) {
+        return { ok: false, message: text.invalidAlgorithm };
+      }
+      await createCertificate(session.token, domain, algorithm);
       return { ok: true, message: text.created(domain) };
     }
 
-    if (intent === "delete") {
+    if (intent === "delete" || intent === "rekey") {
       const code = String(formData.get("code") ?? "");
       if (!/^[A-Za-z0-9_-]+$/.test(code)) {
         return { ok: false, message: text.invalidCertificate };
+      }
+      if (intent === "rekey") {
+        await rekeyCertificate(session.token, code);
+        return { ok: true, message: text.rekeyed };
       }
       await deleteCertificate(session.token, code);
       return { ok: true, message: text.deleted };
@@ -124,6 +142,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       return redirect("/login", {
         headers: { "Set-Cookie": destroySessionCookie(request) },
       });
+    }
+    if (error instanceof BackendError && error.code === "certificate_busy") {
+      return { ok: false, message: text.busy };
     }
     if (error instanceof BackendError && error.code === "acme_incorrect_txt_record") {
       return { ok: false, message: text.incorrectTxtRecord };
@@ -174,7 +195,7 @@ function AddCertificateForm({ locale }: { locale: Locale }) {
       <fetcher.Form
         ref={formRef}
         method="post"
-        className="grid gap-x-4 gap-y-2 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_10rem]"
+        className="grid gap-x-4 gap-y-2 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_12rem_10rem]"
       >
         <input type="hidden" name="intent" value="create" />
         <Label htmlFor="domain" className="lg:col-start-1 lg:row-start-1">{text.baseDomain}</Label>
@@ -194,9 +215,19 @@ function AddCertificateForm({ locale }: { locale: Locale }) {
         <p id="domain-hint" className="text-xs leading-5 text-muted-foreground lg:col-start-1 lg:row-start-3">
           {text.domainHint}
         </p>
+        <Label htmlFor="algorithm" className="mt-2 lg:col-start-2 lg:row-start-1 lg:mt-0">{text.keyAlgorithm}</Label>
+        <select
+          id="algorithm"
+          name="algorithm"
+          defaultValue={defaultKeyAlgorithm}
+          disabled={submitting}
+          className="h-12 w-full rounded-none border border-foreground bg-card px-3 text-base focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 md:text-sm lg:col-start-2 lg:row-start-2"
+        >
+          {keyAlgorithms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select>
         <Button
           type="submit"
-          className="mt-2 h-12 w-full rounded-none lg:col-start-2 lg:row-start-2 lg:mt-0"
+          className="mt-2 h-12 w-full rounded-none lg:col-start-3 lg:row-start-2 lg:mt-0"
           disabled={submitting}
         >
           {submitting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
@@ -204,14 +235,10 @@ function AddCertificateForm({ locale }: { locale: Locale }) {
         </Button>
       </fetcher.Form>
 
-      <dl className="grid border-t bg-secondary/45 text-xs sm:grid-cols-2 sm:divide-x">
-        <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+      <dl className="border-t bg-secondary/45 text-xs">
+        <div className="flex items-center gap-4 px-4 py-3 sm:px-5">
           <dt className="text-muted-foreground">{text.coverage}</dt>
           <dd className="font-medium">{text.rootAndWildcard}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-4 border-t px-4 py-3 sm:border-t-0 sm:px-5">
-          <dt className="text-muted-foreground">{text.keyAlgorithm}</dt>
-          <dd className="font-medium">ECDSA P-256</dd>
         </div>
       </dl>
     </section>
@@ -316,6 +343,36 @@ function DeleteCertificate({
           >
             {submitting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
             {text.confirmDelete}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function ReplaceKey({ code, domain, locale }: { code: string; domain: string; locale: Locale }) {
+  const text = messages[locale].certificates;
+  const fetcher = useFetcher<ActionResult>();
+  useActionToast(fetcher);
+  const submitting = fetcher.state !== "idle";
+
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button type="button" variant="outline" disabled={submitting}>
+          {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
+          {submitting ? text.rekeying : text.rekey}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{text.rekeyTitle(domain)}</AlertDialogTitle>
+          <AlertDialogDescription>{text.rekeyDescription}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
+          <AlertDialogAction onClick={() => fetcher.submit({ intent: "rekey", code }, { method: "post" })}>
+            {text.rekeyConfirm}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -464,7 +521,7 @@ export default function CertificatesPage() {
                 {certificates.map((certificate) => (
                   <article
                     key={certificate.code}
-                    className="grid gap-5 border-x border-t bg-card p-4 transition-colors hover:bg-secondary/25 last:border-b sm:p-5 lg:grid-cols-[minmax(0,1fr)_12rem_auto] lg:items-center"
+                    className="grid gap-5 border-x border-t bg-card p-4 transition-colors hover:bg-secondary/25 last:border-b sm:p-5 lg:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1.5fr)] lg:items-center"
                   >
                     <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3">
                       <span className="size-2.5 self-center bg-primary" aria-hidden="true" />
@@ -484,7 +541,7 @@ export default function CertificatesPage() {
                       </div>
                       <div className="lg:mt-3">
                         <dt className="text-muted-foreground">{text.algorithm}</dt>
-                        <dd className="mt-1 font-medium">ECDSA P-256</dd>
+                        <dd className="mt-1 font-medium">{certificate.algorithm || text.unknownAlgorithm}</dd>
                       </div>
                     </dl>
 
@@ -507,6 +564,7 @@ export default function CertificatesPage() {
                         fetcher={rotateFetcher}
                         locale={locale}
                       />
+                      <ReplaceKey code={certificate.code} domain={certificate.domain} locale={locale} />
                       <DeleteCertificate
                         code={certificate.code}
                         domain={certificate.domain}

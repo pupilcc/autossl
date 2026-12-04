@@ -25,6 +25,7 @@ func SSLRoutes(e *echo.Echo) error {
 	downloads.HEAD("/:file", downloadHead)
 	e.GET("/list", list)
 	e.POST("/generate", generate)
+	e.POST("/:code/rekey", application.RekeyCert)
 	e.POST("/:code/rotate/:fileType", rotateDownloadCode)
 	e.DELETE("/:code", remove)
 	return nil

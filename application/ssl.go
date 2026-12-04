@@ -11,9 +11,13 @@ import (
 )
 
 func Generate(c echo.Context) error {
-	var certCommand *model.CertCommand
+	var certCommand model.CertCommand
 	if err := c.Bind(&certCommand); err != nil {
 		return err
+	}
+	keyLength, err := acme.ParseKeyLength(certCommand.Algorithm)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	// Find the certificate by domain
@@ -24,18 +28,32 @@ func Generate(c echo.Context) error {
 	}
 
 	// Create ssl
-	err := service.CreateCert(certCommand.Domain)
+	err = service.CreateCert(certCommand.Domain, keyLength)
 	if err != nil {
-		if errors.Is(err, acme.ErrIncorrectTXTRecord) {
-			return c.JSON(http.StatusBadRequest, echo.Map{
-				"code":    "acme_incorrect_txt_record",
-				"message": err.Error(),
-			})
-		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return certificateIssueError(c, err)
 	}
 
 	return c.NoContent(http.StatusOK)
+}
+
+func RekeyCert(c echo.Context) error {
+	if err := service.RekeyCert(c.Param("code")); err != nil {
+		return certificateIssueError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
+func certificateIssueError(c echo.Context, err error) error {
+	if errors.Is(err, service.ErrCertificateBusy) {
+		return c.JSON(http.StatusConflict, echo.Map{"code": "certificate_busy", "message": err.Error()})
+	}
+	if errors.Is(err, acme.ErrIncorrectTXTRecord) {
+		return c.JSON(http.StatusBadRequest, echo.Map{
+			"code":    "acme_incorrect_txt_record",
+			"message": err.Error(),
+		})
+	}
+	return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 }
 
 func ListCert(c echo.Context) error {
@@ -50,6 +68,9 @@ func DeleteCert(c echo.Context) error {
 	code := c.Param("code")
 
 	err := service.DeleteCert(code)
+	if errors.Is(err, service.ErrCertificateBusy) {
+		return certificateIssueError(c, err)
+	}
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
@@ -98,14 +119,15 @@ func DownloadHead(c echo.Context) error {
 }
 
 func download(c echo.Context, head bool) error {
-	filePath, private, err := service.DownloadFile(c.Param("file"))
+	file, private, err := service.DownloadFile(c.Param("file"))
 	if err != nil {
 		return echo.NewHTTPError(http.StatusNotFound)
 	}
+	defer file.Close()
 	if private {
 		c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
 	}
-	etag, err := service.Etag(filePath)
+	etag, err := service.Etag(file)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusNotFound)
 	}
@@ -114,5 +136,10 @@ func download(c echo.Context, head bool) error {
 	if head {
 		return c.NoContent(http.StatusOK)
 	}
-	return c.File(filePath)
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	http.ServeContent(c.Response(), c.Request(), info.Name(), info.ModTime(), file)
+	return nil
 }

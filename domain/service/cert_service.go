@@ -6,9 +6,12 @@ import (
 	"autossl/infrastructure/exception"
 	"autossl/infrastructure/repository"
 	"autossl/infrastructure/util"
+	"crypto/ecdsa"
 	"crypto/md5"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -19,7 +22,13 @@ import (
 )
 
 // ponytail: process-local locks only; use a distributed lock for multiple replicas.
-var createCertLocks sync.Map
+var certLocks sync.Map
+var ErrCertificateBusy = errors.New("another certificate operation is in progress")
+
+func domainLock(domain string) *sync.Mutex {
+	lock, _ := certLocks.LoadOrStore(baseDomain(domain), &sync.Mutex{})
+	return lock.(*sync.Mutex)
+}
 
 func ExistCert(domain string) bool {
 	domain = baseDomain(domain)
@@ -32,13 +41,15 @@ func ExistCert(domain string) bool {
 	return byDomain != nil
 }
 
-func CreateCert(domain string) error {
+func CreateCert(domain, keyLength string) error {
 	domain = baseDomain(domain)
-	lock, _ := createCertLocks.LoadOrStore(domain, &sync.Mutex{})
-	mutex := lock.(*sync.Mutex)
+	mutex := domainLock(domain)
 	mutex.Lock()
 	defer mutex.Unlock()
+	return createCert(domain, keyLength)
+}
 
+func createCert(domain, keyLength string) error {
 	if ExistCert(domain) {
 		return exception.CertificateExistsErr(domain)
 	}
@@ -54,12 +65,12 @@ func CreateCert(domain string) error {
 		return err
 	}
 
-	err = acme.Issue(domain)
+	err = acme.Issue(domain, keyLength)
 	if err != nil {
 		return err
 	}
 
-	err = acme.Install(domain, code)
+	err = acme.Install(domain, code, keyLength)
 	if err != nil {
 		return err
 	}
@@ -85,12 +96,11 @@ func baseDomain(domain string) string {
 }
 
 func ImportCert(domainName string, certFile *multipart.FileHeader, keyFile *multipart.FileHeader) error {
-	// checked cert exist
-	if ExistCert(domainName) {
-		return exception.CertificateExistsErr(domainName)
-	}
-
-	err := CreateCert(domainName)
+	domainName = baseDomain(domainName)
+	mutex := domainLock(domainName)
+	mutex.Lock()
+	defer mutex.Unlock()
+	err := createCert(domainName, acme.DefaultKeyLength)
 	if err != nil {
 		return err
 	}
@@ -118,8 +128,11 @@ func ListCert() ([]*model.Cert, error) {
 	dm := strings.TrimRight(os.Getenv("DOMAIN"), "/")
 	url := dm + "/dl/"
 	for _, cert := range list {
+		if leaf := readCertificate(acme.File(cert.Domain, cert.Code, ".crt")); leaf != nil {
+			cert.DNSNames = leaf.DNSNames
+			cert.Algorithm = keyAlgorithm(leaf)
+		}
 		cert.Domain = baseDomain(cert.Domain)
-		cert.DNSNames = certificateDNSNames(filepath.Join(acme.CertPath, cert.Code+".crt"))
 		certCode := cert.CertCode
 		if certCode == "" {
 			certCode = cert.Code
@@ -137,10 +150,10 @@ func ListCert() ([]*model.Cert, error) {
 	return list, nil
 }
 
-func DownloadFile(file string) (string, bool, error) {
+func DownloadFile(file string) (*os.File, bool, error) {
 	code, extension, private, ok := downloadTarget(file)
 	if !ok {
-		return "", false, os.ErrNotExist
+		return nil, false, os.ErrNotExist
 	}
 
 	repo := repository.GetCertRepo()
@@ -152,9 +165,15 @@ func DownloadFile(file string) (string, bool, error) {
 		cert, err = repo.FindByCertCode(code)
 	}
 	if err != nil {
-		return "", private, err
+		return nil, private, err
 	}
-	return filepath.Join(acme.CertPath, cert.Code+extension), private, nil
+	path := acme.File(cert.Domain, cert.Code, extension)
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		// A first key replacement may have retired the flat file since resolving it.
+		f, err = os.Open(acme.File(cert.Domain, cert.Code, extension))
+	}
+	return f, private, err
 }
 
 func downloadTarget(file string) (code string, extension string, private bool, ok bool) {
@@ -194,7 +213,7 @@ func RotateDownloadCode(code string, fileType string) error {
 	return repo.UpdateKeyCode(code, newCode)
 }
 
-func certificateDNSNames(path string) []string {
+func readCertificate(path string) *x509.Certificate {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -205,7 +224,7 @@ func certificateDNSNames(path string) []string {
 		if block == nil {
 			certificate, err := x509.ParseCertificate(data)
 			if err == nil {
-				return certificate.DNSNames
+				return certificate
 			}
 			return nil
 		}
@@ -214,10 +233,42 @@ func certificateDNSNames(path string) []string {
 			continue
 		}
 		certificate, err := x509.ParseCertificate(block.Bytes)
-		if err == nil && len(certificate.DNSNames) > 0 {
-			return certificate.DNSNames
+		if err == nil && !certificate.IsCA {
+			return certificate
 		}
 	}
+}
+
+func keyAlgorithm(cert *x509.Certificate) string {
+	switch key := cert.PublicKey.(type) {
+	case *ecdsa.PublicKey:
+		return "ECDSA " + key.Curve.Params().Name
+	case *rsa.PublicKey:
+		return fmt.Sprintf("RSA %d", key.N.BitLen())
+	default:
+		return cert.PublicKeyAlgorithm.String()
+	}
+}
+
+func RekeyCert(code string) error {
+	repo := repository.GetCertRepo()
+	cert, err := repo.FindByCode(code)
+	if err != nil {
+		return err
+	}
+	mutex := domainLock(cert.Domain)
+	if !mutex.TryLock() {
+		return ErrCertificateBusy
+	}
+	defer mutex.Unlock()
+	if _, err = repo.FindByCode(code); err != nil {
+		return err
+	}
+	leaf := readCertificate(acme.File(cert.Domain, code, ".crt"))
+	if leaf == nil {
+		return errors.New("cannot read the current certificate")
+	}
+	return acme.Rekey(cert.Domain, code, leaf)
 }
 
 func DeleteCert(code string) error {
@@ -229,16 +280,27 @@ func DeleteCert(code string) error {
 		return err
 	}
 
+	mutex := domainLock(byCode.Domain)
+	if !mutex.TryLock() {
+		return ErrCertificateBusy
+	}
+	defer mutex.Unlock()
+	if _, err = repo.FindByCode(code); err != nil {
+		return err
+	}
 	err = repo.Delete(code)
 	if err != nil {
 		return err
 	}
 
-	err = acme.Remove(byCode.Domain)
+	err = acme.Remove(byCode.Domain, code)
 	if err != nil {
 		return err
 	}
 
+	if err = os.RemoveAll(filepath.Join(acme.CertPath, code)); err != nil {
+		return err
+	}
 	err = deleteFiles(code)
 	if err != nil {
 		return err
@@ -247,20 +309,13 @@ func DeleteCert(code string) error {
 	return nil
 }
 
-func Etag(filePath string) (string, error) {
-	etag := ""
-	file, err := os.Open(filePath)
-	if err != nil {
-		return etag, err
-	}
-	defer file.Close()
-
+func Etag(file *os.File) (string, error) {
 	hash := md5.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return etag, err
+		return "", err
 	}
-	etag = fmt.Sprintf("%x", hash.Sum(nil))
-	return etag, nil
+	_, err := file.Seek(0, io.SeekStart)
+	return fmt.Sprintf("%x", hash.Sum(nil)), err
 }
 
 func deleteFiles(code string) error {
@@ -271,7 +326,7 @@ func deleteFiles(code string) error {
 
 	for _, filePath := range filePaths {
 		err := os.Remove(filePath)
-		if err != nil {
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}

@@ -43,8 +43,8 @@ func TestCertificateDNSNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := certificateDNSNames(path); !reflect.DeepEqual(got, template.DNSNames) {
-		t.Fatalf("certificateDNSNames() = %q, want %q", got, template.DNSNames)
+	if got := readCertificate(path); got == nil || !reflect.DeepEqual(got.DNSNames, template.DNSNames) || keyAlgorithm(got) != "ECDSA P-256" {
+		t.Fatalf("expected ECDSA P-256 certificate with DNS names %v", template.DNSNames)
 	}
 }
 

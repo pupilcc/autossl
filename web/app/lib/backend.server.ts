@@ -6,6 +6,7 @@ const apiBaseUrl = (process.env.AUTOSSL_API_URL ?? "http://127.0.0.1:1323").repl
 export type Certificate = {
   code: string;
   domain: string;
+  algorithm: string;
   dnsNames: string[] | null;
   cert: string;
   key: string;
@@ -62,16 +63,20 @@ export function listCertificates(token: string) {
   return backendRequest<Certificate[]>("/list", {}, token);
 }
 
-export function createCertificate(token: string, domain: string) {
+export function createCertificate(token: string, domain: string, algorithm: string) {
   return backendRequest<void>(
     "/generate",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ domain }),
+      body: JSON.stringify({ domain, algorithm }),
     },
     token,
   );
+}
+
+export function rekeyCertificate(token: string, code: string) {
+  return backendRequest<void>(`/${encodeURIComponent(code)}/rekey`, { method: "POST" }, token);
 }
 
 export function deleteCertificate(token: string, code: string) {

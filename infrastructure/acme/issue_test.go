@@ -39,10 +39,21 @@ func TestPerDomainAlias(t *testing.T) {
 }
 
 func TestIssueArgs(t *testing.T) {
-	got := issueArgs("latticeway.com", "dns_cf", "latticeway.com.autossl.in")
-	want := []string{"--issue", "--dns", "dns_cf", "-d", "latticeway.com", "-d", "*.latticeway.com", "--challenge-alias", "latticeway.com.autossl.in", "--challenge-alias", "latticeway.com.autossl.in", "--keylength", "ec-256"}
+	got := issueArgs([]string{"latticeway.com", "*.latticeway.com"}, "dns_cf", "latticeway.com.autossl.in", "3072")
+	want := []string{"--issue", "--dns", "dns_cf", "-d", "latticeway.com", "-d", "*.latticeway.com", "--challenge-alias", "latticeway.com.autossl.in", "--challenge-alias", "latticeway.com.autossl.in", "--keylength", "3072"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("issueArgs() = %q, want %q", got, want)
+	}
+}
+
+func TestParseKeyLength(t *testing.T) {
+	for input, want := range map[string]string{"": "ec-384", "ec-384": "ec-384", "ec-256": "ec-256", "2048": "2048", "3072": "3072", "4096": "4096"} {
+		if got, err := ParseKeyLength(input); err != nil || got != want {
+			t.Errorf("ParseKeyLength(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	if _, err := ParseKeyLength("1024"); err == nil {
+		t.Fatal("accepted unsupported key length")
 	}
 }
 

@@ -6,7 +6,7 @@
 
 先把一个域名（例如 `alias.com`）托管在 Cloudflare，并将它的 API Token 配置给 AutoSSL。其他需要证书的域名，即使使用不同的 DNS 服务商，也只需添加一条 CNAME，指向 `alias.com` 下的对应验证记录。AutoSSL 随后通过 [acme.sh DNS 别名模式](https://github.com/acmesh-official/acme.sh/wiki/DNS-alias-mode)完成证书签发和续期，不再需要这些域名各自的 DNS API 凭据。
 
-证书仍然签发给目标域名，而不是 `alias.com`。AutoSSL 会为目标基础域名和通配符域名申请一张 ECDSA P-256 证书，再通过固定的证书与私钥 URL 提供给部署脚本。
+AutoSSL 为目标基础域名和通配符域名申请同一张证书，通过固定的证书与私钥 URL 提供给部署脚本。控制台新申请默认使用 ECDSA P-384，也可选择 ECDSA P-256 或 RSA 2048、3072、4096。
 
 ![AutoSSL console](docs/images/console.zh-CN.png)
 
@@ -39,7 +39,7 @@
      -d example.com -d '*.example.com' \
      --challenge-alias example.com.alias.com \
      --challenge-alias example.com.alias.com \
-     --keylength ec-256
+     --keylength ec-384
    ```
 
 5. acme.sh 使用 `CF_Token` 在 Cloudflare 区域写入 TXT 验证记录。Let's Encrypt 查询目标域名后会沿着 CNAME 找到该记录：
@@ -149,6 +149,8 @@ docker compose up -d
 遇到此问题时，请在目标域名所在区域的 **SSL/TLS -> Edge Certificates** 中关闭 Universal SSL，等待 DNS 缓存过期后重试。此操作会影响依赖 Cloudflare 边缘证书的代理站点，请先确认这些站点已经配置其他有效的边缘证书。详情参见 [Cloudflare 说明](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/unexpected-dns-records/#acme_challenge-txt-records)。
 
 ## 证书分发
+
+在证书列表中点击 **更换密钥**，确认后 AutoSSL 会使用当前 ACME 和 DNS 配置，为原证书的域名生成新的 P-384 私钥并重签。校验成功后，原下载链接会提供配套的新证书和私钥。
 
 控制台会为每张证书提供独立的 `.crt` 和 `.key` URL。两个下载码可以分别轮换，轮换后对应的旧 URL 会立即失效。私钥响应带有 `Cache-Control: no-store`；仍应将私钥 URL 视为机密信息，并且只通过 HTTPS 暴露 AutoSSL。
 

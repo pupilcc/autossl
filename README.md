@@ -6,7 +6,7 @@
 
 Set up one domain, such as `alias.com`, on Cloudflare and give its API token to AutoSSL. Any other domain can point a CNAME record to a validation record under `alias.com`, even when it uses a different DNS provider. AutoSSL then uses [acme.sh DNS alias mode](https://github.com/acmesh-official/acme.sh/wiki/DNS-alias-mode) to issue and renew its certificate without needing that domain's DNS API credentials.
 
-The certificate is still issued to the target domain, not `alias.com`. AutoSSL requests one ECDSA P-256 certificate containing both the base domain and its wildcard, then provides stable certificate and private-key URLs for deployment scripts.
+AutoSSL requests one certificate covering the target base domain and its wildcard, then provides stable certificate and private-key URLs for deployment scripts. New requests in the console default to ECDSA P-384. You can also select ECDSA P-256 or RSA with a 2048-, 3072-, or 4096-bit key.
 
 ![AutoSSL console](docs/images/console.png)
 
@@ -39,7 +39,7 @@ Assume `alias.com` is the validation domain hosted on Cloudflare and `example.co
      -d example.com -d '*.example.com' \
      --challenge-alias example.com.alias.com \
      --challenge-alias example.com.alias.com \
-     --keylength ec-256
+     --keylength ec-384
    ```
 
 5. acme.sh uses `CF_Token` to write the TXT challenge under the Cloudflare zone. Let's Encrypt queries the target domain and follows the CNAME:
@@ -149,6 +149,8 @@ If a target domain also uses Cloudflare, Universal SSL can publish hidden `_acme
 If this occurs, disable Universal SSL under **SSL/TLS -> Edge Certificates** for the target domain's zone, wait for DNS caches to expire, and retry. This affects proxied sites that rely on Cloudflare edge certificates, so confirm they have another valid edge certificate first. See [Cloudflare's explanation](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/unexpected-dns-records/#acme_challenge-txt-records).
 
 ## Certificate distribution
+
+Choose **Replace key** on a certificate to generate a fresh P-384 private key and reissue it for the same DNS names using the current ACME and DNS settings. After validation, the existing download URLs serve the new certificate and key.
 
 The console provides separate `.crt` and `.key` URLs for every certificate. Each download code can be rotated independently, and rotation immediately invalidates the corresponding old URL. Private-key responses include `Cache-Control: no-store`; still treat private-key URLs as secrets and expose AutoSSL only over HTTPS.
 
