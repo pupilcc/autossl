@@ -15,4 +15,5 @@ type Cert struct {
 	Cert          string   `json:"cert"`
 	Key           string   `json:"key"`
 	DookiAutoSync *bool    `json:"dookiAutoSync,omitempty"`
+	DookiDomains  []string `json:"dookiDomains,omitempty"`
 }

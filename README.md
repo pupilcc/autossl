@@ -154,21 +154,22 @@ In the certificate details, choose **Replace key** and select ECDSA P-384 (defau
 
 The console provides separate `.crt` and `.key` URLs for every certificate. Each download code can be rotated independently, and rotation immediately invalidates the corresponding old URL. Private-key responses include `Cache-Control: no-store`; still treat private-key URLs as secrets and expose AutoSSL only over HTTPS.
 
-### Upload to Dooki CDN
+### Sync to Dooki CDN
 
 1. In the Dooki console, create a personal access token under **API Tokens**. Grant only `ssl:write` for the zones you want to sync.
 2. Select **Cloud sync** in the AutoSSL sidebar. On mobile, open **Menu** first. Under **Dooki CDN**, enter the token without the `Bearer` prefix and choose **Save token**. All domains share this token. If you previously used an environment variable, enter the token here again.
-3. Select a certificate under **Domain certificate** and choose **Upload to Dooki**. Check the domain and key algorithm and confirm **Upload now**. Saving a token does not trigger an upload. A one-time upload leaves auto-sync unchanged.
+3. Choose a **Local certificate**, enter the **Remote domain in Dooki** and select **Add domain**. Check the certificate and remote domain, then confirm **Add and upload**. After the first successful upload, the entry appears in **Added domains** and syncs automatically each day.
+4. You can use the same certificate for multiple remote domains. For example, with a certificate covering `*.example.com`, add `cdn.example.com` and then `img.example.com`. Enter one domain at a time without a protocol, path or wildcard.
 
-To sync automatically, select a certificate in the same panel, turn on **Auto-sync** and confirm **Upload and enable sync**. Auto-sync is off by default for new domains and starts only after a successful first upload. Turning it off keeps the certificate in Dooki.
+In **Added domains**, choose **Stop syncing** and confirm to stop sending that certificate to just that remote domain. Other domains continue syncing. Both AutoSSL and Dooki keep their existing certificates.
 
 **The upload switches covered hosts to custom certificate mode and may replace an existing certificate.** Make sure the zone exists in Dooki and the certificate covers the intended hosts.
 
-AutoSSL sends the base domain, full PEM chain and private key to Dooki’s Certimate webhook over HTTPS. Dooki matches the zone automatically. No zone ID or Certimate installation is required.
+AutoSSL sends the remote domain you entered, the full PEM chain and the private key to Dooki’s Certimate webhook over HTTPS. No zone ID or Certimate installation is required. Existing sync records retain the base domain they previously used.
 
-For domains with auto-sync enabled, AutoSSL uploads a replacement key and certificate immediately after reissuance. After the daily renewal job, it uploads only changed certificate chains for those domains. If sync fails, AutoSSL keeps the new local certificate and retries on the next renewal run.
+After the daily renewal job, AutoSSL checks each remote domain and uploads only changed certificate chains and their private keys. It syncs a replacement key and certificate immediately after reissuance. If some uploads fail, the next daily run retries those domains independently.
 
-You can replace or remove the Dooki token in **Cloud sync**. Removing it pauses all uploads. Saving a new token restores the existing per-domain auto-sync settings. The console displays only the configuration status and never returns the stored token.
+You can replace or remove the Dooki token in **Cloud sync**. Removing it pauses all uploads. Saving a new token resumes sync for the listed domains. The console displays only the configuration status and never returns the stored token.
 
 AutoSSL stores the token in plain text at `/root/data/dooki.token` (mode `0600`) and sync records at `/root/data/cert/<code>/dooki.sha256`. Persist `/root/data` and restrict access to the directory and its backups. Deleting a certificate in AutoSSL removes its local sync record and leaves the certificate in Dooki intact.
 

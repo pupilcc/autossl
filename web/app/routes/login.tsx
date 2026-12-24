@@ -12,6 +12,7 @@ import {
 } from "react-router";
 
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -63,10 +64,10 @@ export default function LoginPage() {
   return (
     <main className="relative grid min-h-screen place-items-center overflow-hidden px-4 py-10">
       <div className="absolute inset-x-0 top-0 h-1 bg-primary" />
-      <section className="w-full max-w-sm rounded-lg bg-card p-7 shadow-[0_18px_55px_rgba(16,35,25,0.11)] sm:p-8">
-        <div className="mb-8 flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="grid size-11 place-items-center rounded-md bg-primary text-primary-foreground">
+      <section className="w-full max-w-sm rounded-lg bg-card p-7 shadow-[0_18px_55px_rgba(16,35,25,0.11)] max-[24rem]:px-4 sm:p-8 dark:shadow-xl">
+        <div className="mb-8 flex items-start">
+          <div className="mr-auto flex items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground max-[24rem]:size-9">
               <ShieldCheck aria-hidden="true" className="size-6" />
             </span>
             <div>
@@ -74,6 +75,7 @@ export default function LoginPage() {
               <p className="mt-0.5 text-sm text-muted-foreground">{text.subtitle}</p>
             </div>
           </div>
+          <ThemeSwitcher locale={locale} />
           <LanguageSwitcher locale={locale} />
         </div>
 

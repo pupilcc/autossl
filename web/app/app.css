@@ -1,11 +1,27 @@
 @import "tailwindcss";
 @import "./boardui.css";
 
-@theme inline {
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-theme="system"], [data-theme="system"] *) {
+      @slot;
+    }
+  }
+}
+
+@theme {
   --color-background: var(--color-neutral-100);
   --color-foreground: var(--color-neutral-950);
   --color-card: var(--color-white);
-  --color-card-foreground: var(--color-neutral-950);
+  --color-card-foreground: var(--color-foreground);
+  --color-panel: var(--color-slate-200);
+  --color-body: var(--color-slate-700);
+  --color-caption: var(--color-slate-600);
+  --color-accent: var(--color-blue-50);
+  --color-accent-foreground: var(--color-blue-800);
   --color-primary: var(--color-blue-600);
   --color-primary-foreground: var(--color-white);
   --color-secondary: var(--color-neutral-100);
@@ -25,15 +41,41 @@
 
   html {
     color-scheme: light;
+    --selection: var(--color-blue-100);
+
+    @variant dark {
+      color-scheme: dark;
+      --selection: var(--color-blue-800);
+      --color-background: #0b1120;
+      --color-foreground: var(--color-slate-100);
+      --color-card: #141e30;
+      --color-panel: var(--color-slate-700);
+      --color-body: var(--color-slate-200);
+      --color-caption: var(--color-slate-300);
+      --color-accent: #1c3762;
+      --color-accent-foreground: var(--color-blue-200);
+      --color-secondary: var(--color-slate-800);
+      --color-secondary-foreground: var(--color-slate-200);
+      --color-muted-foreground: var(--color-slate-400);
+      --color-destructive: var(--color-red-400);
+      --color-border: var(--color-slate-700);
+      --color-input: var(--color-slate-500);
+      --color-ring: var(--color-blue-400);
+    }
   }
 
   body {
     @apply min-h-screen bg-background text-foreground antialiased;
     caret-color: var(--color-primary);
+
+    @variant dark {
+      caret-color: var(--color-ring);
+    }
   }
 
   ::selection {
-    background: var(--color-blue-100);
+    background: var(--selection);
+    color: var(--color-foreground);
   }
 
   :focus-visible {

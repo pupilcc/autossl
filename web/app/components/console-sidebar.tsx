@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Form, NavLink } from "react-router";
 
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { messages, type Locale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -18,7 +19,7 @@ export function ConsoleSidebar({ locale }: { locale: Locale }) {
 
   return (
     <aside
-      className="border-b border-slate-200 bg-card lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col lg:overflow-y-auto lg:border-r lg:border-b-0"
+      className="border-b border-panel bg-card lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col lg:overflow-y-auto lg:border-r lg:border-b-0"
       onKeyDown={(event) => {
         if (open && event.key === "Escape") {
           setOpen(false);
@@ -27,12 +28,13 @@ export function ConsoleSidebar({ locale }: { locale: Locale }) {
       }}
     >
       <div className="flex min-h-16 items-center justify-between px-4 sm:px-6 lg:min-h-20">
-        <div className="flex items-center gap-2.5 text-title-3-semibold">
+        <div className="mr-auto flex items-center gap-2.5 text-title-3-semibold">
           <span className="grid size-9 place-items-center rounded-2lg bg-[#112958] text-sky-200">
             <ShieldCheck aria-hidden="true" className="size-6" />
           </span>
           AutoSSL
         </div>
+        <ThemeSwitcher locale={locale} />
         <Button
           ref={toggle}
           variant="ghost"
@@ -53,7 +55,7 @@ export function ConsoleSidebar({ locale }: { locale: Locale }) {
               key={to}
               asChild
               variant="ghost"
-              className="w-full justify-start gap-3 px-3 text-slate-700 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800 [&_svg]:size-5"
+              className="w-full justify-start gap-3 px-3 text-body aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground [&_svg]:size-5"
             >
               <NavLink to={to} end onClick={() => setOpen(false)}>
                 <Icon aria-hidden="true" />
@@ -62,9 +64,9 @@ export function ConsoleSidebar({ locale }: { locale: Locale }) {
             </Button>
           ))}
         </nav>
-        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-200 px-3 py-2 sm:px-5 lg:px-3 lg:py-4">
-          <span className="flex items-center gap-2 pl-2 text-caption-1-medium text-slate-600 lg:mb-2 lg:w-full lg:pl-3">
-            <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
+        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-panel px-3 py-2 sm:px-5 lg:px-3 lg:py-4">
+          <span className="flex items-center gap-2 pl-2 text-caption-1-medium text-caption lg:mb-2 lg:w-full lg:pl-3">
+            <span className="size-2 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
             {text.apiOnline}
           </span>
           <LanguageSwitcher locale={locale} />

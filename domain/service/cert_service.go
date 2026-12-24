@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -132,9 +133,14 @@ func ListCert() ([]*model.Cert, error) {
 	dookiConfigured := dooki.Configured()
 	for _, cert := range list {
 		if dookiConfigured {
-			_, err := os.Stat(dookiPath(cert.Code))
-			enabled := err == nil
-			cert.DookiAutoSync = &enabled
+			state, err := readDookiState(cert)
+			if err != nil {
+				log.Printf("Dooki sync for %s: %v", cert.Domain, err)
+			} else {
+				enabled := len(state) > 0
+				cert.DookiAutoSync = &enabled
+				cert.DookiDomains = dookiDomains(state)
+			}
 		}
 		if leaf := readCertificate(acme.File(cert.Domain, cert.Code, ".crt")); leaf != nil {
 			cert.DNSNames = leaf.DNSNames
@@ -288,7 +294,7 @@ func RekeyCert(code, keyLength string) error {
 	if err := acme.Rekey(cert.Domain, code, keyLength, leaf); err != nil {
 		return err
 	}
-	if _, err := syncDooki(context.Background(), cert, dookiAuto); err != nil {
+	if _, err := syncDooki(context.Background(), cert, dookiAuto, ""); err != nil {
 		return fmt.Errorf("%w: %w", ErrDookiRekey, err)
 	}
 	return nil

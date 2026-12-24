@@ -89,7 +89,13 @@ func RemoveDookiToken(c echo.Context) error {
 }
 
 func UploadDooki(c echo.Context) error {
-	changed, err := service.UploadDooki(c.Request().Context(), c.Param("code"))
+	var upload struct {
+		RemoteDomain string `json:"remoteDomain"`
+	}
+	if err := c.Bind(&upload); err != nil || upload.RemoteDomain == "" {
+		return dookiError(c, service.ErrDookiDomain)
+	}
+	changed, err := service.UploadDooki(c.Request().Context(), c.Param("code"), upload.RemoteDomain)
 	if err != nil {
 		return dookiError(c, err)
 	}
@@ -98,12 +104,16 @@ func UploadDooki(c echo.Context) error {
 
 func SetDookiAutoSync(c echo.Context) error {
 	var settings struct {
-		Enabled *bool `json:"enabled"`
+		Enabled      *bool  `json:"enabled"`
+		RemoteDomain string `json:"remoteDomain"`
 	}
 	if err := c.Bind(&settings); err != nil || settings.Enabled == nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "enabled must be a boolean")
 	}
-	if err := service.SetDookiAutoSync(c.Request().Context(), c.Param("code"), *settings.Enabled); err != nil {
+	if settings.RemoteDomain == "" {
+		return dookiError(c, service.ErrDookiDomain)
+	}
+	if err := service.SetDookiAutoSync(c.Request().Context(), c.Param("code"), settings.RemoteDomain, *settings.Enabled); err != nil {
 		return dookiError(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -115,6 +125,10 @@ func dookiError(c echo.Context, err error) error {
 		return certificateIssueError(c, err)
 	case ent.IsNotFound(err):
 		return echo.NewHTTPError(http.StatusNotFound, "certificate not found")
+	case errors.Is(err, service.ErrDookiDomain):
+		return c.JSON(http.StatusBadRequest, echo.Map{"code": "dooki_invalid_domain", "message": err.Error()})
+	case errors.Is(err, service.ErrDookiCoverage):
+		return c.JSON(http.StatusUnprocessableEntity, echo.Map{"code": "dooki_coverage", "message": err.Error()})
 	case errors.Is(err, dooki.ErrInvalidToken):
 		return c.JSON(http.StatusBadRequest, echo.Map{"code": "dooki_invalid_token", "message": err.Error()})
 	case errors.Is(err, dooki.ErrSettings):

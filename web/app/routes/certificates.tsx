@@ -2,7 +2,6 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
-  CloudUpload,
   Copy,
   FileBadge,
   Globe,
@@ -58,7 +57,6 @@ import {
   rotateDownloadCode,
   saveDookiToken,
   setDookiAutoSync,
-  uploadDooki,
   type Certificate,
 } from "@/lib/backend.server";
 import { getLocale, messages, type Locale } from "@/lib/i18n";
@@ -77,6 +75,8 @@ export type ActionResult = { ok: boolean; message: string };
 type ActionFetcher = ReturnType<typeof useFetcher<ActionResult>>;
 
 const domainCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const domainPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const normalizeDomain = (domain: string) => domain.trim().toLowerCase().replace(/\.$/, "");
 const defaultKeyAlgorithm = "ec-384";
 const keyAlgorithms = [
   { value: defaultKeyAlgorithm, label: "ECDSA P-384" },
@@ -146,33 +146,27 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     }
 
     if (intent === "create") {
-      const domain = String(formData.get("domain") ?? "")
-        .trim()
-        .toLowerCase()
-        .replace(/\.$/, "");
-      const validDomain = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain);
-      if (!validDomain) return { ok: false, message: text.invalidDomain };
+      const domain = normalizeDomain(String(formData.get("domain") ?? ""));
+      if (!domainPattern.test(domain)) return { ok: false, message: text.invalidDomain };
 
       await createCertificate(session.token, domain, algorithm);
       return { ok: true, message: text.created(domain) };
     }
 
-    if (intent === "delete" || intent === "rekey" || intent === "dooki" || intent === "dookiAutoSync") {
+    const dookiDomainAction = intent === "addDookiDomain" || intent === "removeDookiDomain";
+    if (intent === "delete" || intent === "rekey" || dookiDomainAction) {
       const code = String(formData.get("code") ?? "");
       if (!/^[A-Za-z0-9_-]+$/.test(code)) {
         return { ok: false, message: text.invalidCertificate };
       }
-      if (intent === "dooki") {
-        const { changed } = await uploadDooki(session.token, code);
-        return { ok: true, message: changed ? text.dookiUploaded : text.dookiUnchanged };
-      }
-      if (intent === "dookiAutoSync") {
-        const enabled = formData.get("enabled");
-        if (enabled !== "true" && enabled !== "false") {
-          return { ok: false, message: text.unknownAction };
+      if (dookiDomainAction) {
+        const remoteDomain = normalizeDomain(String(formData.get("remoteDomain") ?? ""));
+        if (!domainPattern.test(remoteDomain)) {
+          return { ok: false, message: text.dookiErrors.dooki_invalid_domain };
         }
-        await setDookiAutoSync(session.token, code, enabled === "true");
-        return { ok: true, message: enabled === "true" ? text.dookiEnabled : text.dookiDisabled };
+        const adding = intent === "addDookiDomain";
+        await setDookiAutoSync(session.token, code, remoteDomain, adding);
+        return { ok: true, message: adding ? text.dookiDomainAdded : text.dookiDomainRemoved };
       }
       if (intent === "rekey") {
         await rekeyCertificate(session.token, code, algorithm);
@@ -284,7 +278,7 @@ function CertificateActions({ locale, empty, onIssued }: {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{text.resources}</h1>
-          <p className="mt-1 hidden text-sm text-slate-600 sm:block">{text.description}</p>
+          <p className="mt-1 hidden text-sm text-caption sm:block">{text.description}</p>
         </div>
         {!empty && (
           <Button
@@ -300,7 +294,7 @@ function CertificateActions({ locale, empty, onIssued }: {
           </Button>
         )}
       </div>
-      <section id="issue-panel" hidden={!issueOpen} className="rounded-2xl border border-slate-200 bg-card p-4 shadow-card sm:p-6" aria-labelledby="issue-title">
+      <section id="issue-panel" hidden={!issueOpen} className="rounded-2xl border border-panel bg-card p-4 shadow-card sm:p-6" aria-labelledby="issue-title">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <h2 id="issue-title" className="text-title-3-semibold">{text.issueTitle}</h2>
           <div className="flex flex-wrap items-center gap-2 text-caption-1-medium text-muted-foreground">
@@ -398,12 +392,12 @@ function DownloadActions({
     <div className="flex flex-wrap items-center justify-between gap-3 py-4">
       <div className="flex items-center gap-3">
         {fileType === "crt" ? (
-          <FileBadge aria-hidden="true" className="size-10 rounded-xl bg-blue-50 p-2.5 text-blue-700" />
+          <FileBadge aria-hidden="true" className="size-10 rounded-xl bg-accent p-2.5 text-blue-700 dark:text-accent-foreground" />
         ) : (
-          <LockKeyhole aria-hidden="true" className="size-10 rounded-xl bg-amber-50 p-2.5 text-amber-800" />
+          <LockKeyhole aria-hidden="true" className="size-10 rounded-xl bg-amber-50 p-2.5 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300" />
         )}
         <span className="text-body-medium first-letter:uppercase">{label}</span>
-        <span className="font-mono text-xs text-slate-500">.{fileType}</span>
+        <span className="font-mono text-xs text-slate-500 dark:text-muted-foreground">.{fileType}</span>
       </div>
       <ButtonGroup className="max-sm:grow max-sm:*:flex-1" aria-label={`${domain} · ${label}`}>
         <Button
@@ -528,11 +522,11 @@ function CloudSyncPanel() {
   useActionToast(fetcher, () => setEditing(false));
 
   return (
-    <section id="cloud-sync" aria-labelledby="dooki-title" className="space-y-4 rounded-2xl border border-slate-200 bg-card p-4 shadow-card sm:p-6">
+    <section id="cloud-sync" aria-labelledby="dooki-title" className="space-y-4 rounded-2xl border border-panel bg-card p-4 shadow-card sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-3">
           <h2 id="dooki-title" className="flex items-center gap-2 text-title-3-semibold">
-            <Cloud aria-hidden="true" className="size-5 text-slate-600" />
+            <Cloud aria-hidden="true" className="size-5 text-caption" />
             Dooki CDN
           </h2>
           <Badge variant={dookiConfigured ? "default" : "secondary"}>
@@ -595,7 +589,7 @@ function CloudSyncPanel() {
               </Button>
             )}
           </div>
-          <p id="dooki-token-hint" className="text-sm text-slate-600">{text.dookiTokenHint}</p>
+          <p id="dooki-token-hint" className="text-sm text-caption">{text.dookiTokenHint}</p>
         </fetcher.Form>
       ) : (
         <DookiCertificates fetcher={fetcher} />
@@ -608,18 +602,25 @@ function DookiCertificates({ fetcher }: { fetcher: ActionFetcher }) {
   const { certificates, locale } = useLoaderData<typeof loader>();
   const text = messages[locale].certificates;
   const [code, setCode] = useState("");
+  const [input, setInput] = useState("");
+  const remoteDomain = normalizeDomain(input);
+  const added = certificates.flatMap((cert) => (cert.dookiDomains ?? []).map((domain) => ({ cert, domain })));
   const selected = certificates.find((cert) => cert.code === code);
-  const enabled = selected?.dookiAutoSync;
+  const domainError = selected?.dookiDomains?.includes(remoteDomain)
+    ? text.dookiDuplicate
+    : input && !domainPattern.test(remoteDomain) ? text.dookiErrors.dooki_invalid_domain : "";
   const submitting = fetcher.state !== "idle";
-  const uploading = fetcher.formData?.get("intent") === "dooki";
-  const uploadLabel = uploading ? text.dookiUploading : text.dookiUpload;
+  const adding = fetcher.formData?.get("intent") === "addDookiDomain";
   const label = (cert: typeof certificates[number]) => cert.algorithm ? `${cert.label} (${cert.algorithm})` : cert.label;
-  const target = selected && label(selected);
+
+  useEffect(() => {
+    if (fetcher.data?.ok) setInput("");
+  }, [fetcher.data]);
 
   if (!certificates.length) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-600">{text.dookiEmpty}</p>
+        <p className="text-sm text-caption">{text.dookiEmpty}</p>
         <Button asChild variant="outline">
           <Link to="/">{text.resources}<ChevronRight aria-hidden="true" /></Link>
         </Button>
@@ -628,95 +629,125 @@ function DookiCertificates({ fetcher }: { fetcher: ActionFetcher }) {
   }
 
   return (
-    <div className="space-y-2">
-      <Label className="block" htmlFor="dooki-domain">{text.dookiDomain}</Label>
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <div className="relative min-w-0 flex-1">
-          <select
-            id="dooki-domain"
-            className={cn(inputStyles, "cursor-pointer appearance-none truncate pr-10")}
-            value={selected?.code ?? ""}
-            onChange={(event) => setCode(event.target.value)}
-            disabled={submitting}
-          >
-            <option value="" disabled>{text.dookiChoose}</option>
-            {certificates.map((cert) => <option key={cert.code} value={cert.code}>{label(cert)}</option>)}
-          </select>
-          <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <>
+      <div className="space-y-2">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+          <div className="min-w-0 space-y-2">
+            <Label className="block" htmlFor="dooki-domain">{text.dookiDomain}</Label>
+            <div className="relative">
+              <select
+                id="dooki-domain"
+                className={cn(inputStyles, "cursor-pointer appearance-none truncate pr-10")}
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                disabled={submitting}
+                required
+              >
+                <option value="" disabled>{text.dookiChoose}</option>
+                {certificates.map((cert) => <option key={cert.code} value={cert.code}>{label(cert)}</option>)}
+              </select>
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
+            </div>
+          </div>
+          <div className="min-w-0 space-y-2">
+            <Label className="block" htmlFor="dooki-remote-domain">{text.dookiRemoteDomain}</Label>
+            <Input
+              id="dooki-remote-domain"
+              name="remoteDomain"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="cdn.example.com"
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              aria-describedby="dooki-domain-hint"
+              aria-invalid={!!domainError}
+              disabled={submitting}
+              required
+            />
+          </div>
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button
-                role="switch"
-                aria-checked={enabled ?? false}
-                aria-label={target ? `${text.dookiAutoSync} · ${target}` : text.dookiAutoSync}
-                variant="ghost"
-                className="group px-2 max-sm:px-1 max-sm:text-xs"
-                disabled={enabled === undefined || submitting}
-              >
-                <span aria-hidden="true" className="flex h-5 w-9 items-center rounded-full bg-neutral-500 p-0.5 group-aria-checked:bg-button-primary">
-                  <span className="size-4 rounded-full bg-card shadow-xs motion-safe:transition-transform group-aria-checked:translate-x-4" />
-                </span>
-                {text.autoSync}
-                {fetcher.formData?.get("intent") === "dookiAutoSync" && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
+              <Button disabled={!selected || !remoteDomain || !!domainError || submitting}>
+                {adding ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
+                {adding ? text.dookiAdding : text.dookiAdd}
               </Button>
             </AlertDialogTrigger>
-            {target && (
+            {selected && (
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    {enabled ? text.dookiDisableTitle(target) : text.dookiEnableTitle(target)}
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>{enabled ? text.dookiDisableDescription : text.dookiEnableDescription}</AlertDialogDescription>
+                  <AlertDialogTitle>{text.dookiAddTitle(label(selected), remoteDomain)}</AlertDialogTitle>
+                  <AlertDialogDescription>{text.dookiAddDescription}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
                   <AlertDialogAction
                     className={buttonVariants()}
-                    onClick={() => fetcher.submit(
-                      { intent: "dookiAutoSync", code, enabled: String(!enabled) },
-                      { method: "post" },
-                    )}
+                    onClick={() => fetcher.submit({ intent: "addDookiDomain", code, remoteDomain }, { method: "post" })}
                   >
-                    {enabled ? text.dookiDisable : text.dookiEnable}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            )}
-          </AlertDialog>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                disabled={!target || submitting}
-                className="max-sm:px-2 max-sm:text-xs"
-                aria-label={target ? `${uploadLabel} · ${target}` : undefined}
-              >
-                {uploading ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}
-                {uploadLabel}
-              </Button>
-            </AlertDialogTrigger>
-            {target && (
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{text.dookiTitle(target)}</AlertDialogTitle>
-                  <AlertDialogDescription>{text.dookiDescription}</AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
-                  <AlertDialogAction
-                    className={buttonVariants()}
-                    onClick={() => fetcher.submit({ intent: "dooki", code }, { method: "post" })}
-                  >
-                    {text.dookiConfirm}
+                    {text.dookiAddConfirm}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             )}
           </AlertDialog>
         </div>
+        <p id="dooki-domain-hint" aria-live="polite" className={cn("text-sm text-caption", domainError && "text-destructive")}>
+          {domainError || text.dookiDomainHint}
+        </p>
       </div>
-    </div>
+      <section aria-labelledby="dooki-domains" className="border-t border-panel pt-4">
+        <h3 id="dooki-domains" className="flex items-center gap-2 font-semibold">
+          {text.dookiDomains}
+          <Badge aria-live="polite">{added.length}</Badge>
+        </h3>
+        {added.length === 0 ? (
+          <p className="mt-2 text-sm text-caption">{text.dookiNoDomains}</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-slate-100 dark:divide-border">
+            {added.map(({ cert, domain }) => (
+              <li key={`${cert.code}:${domain}`} className="flex items-center gap-3 py-2">
+                <Globe aria-hidden="true" className="size-5 shrink-0 text-caption max-sm:hidden" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium wrap-anywhere">{domain}</p>
+                  <p className="text-xs wrap-anywhere text-caption">{text.dookiDomain} · {label(cert)}</p>
+                </div>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:bg-destructive/8 max-sm:px-1.5 max-sm:text-xs"
+                      aria-label={`${text.dookiRemoveDomain} · ${domain} · ${label(cert)}`}
+                      disabled={submitting}
+                    >
+                      {fetcher.formData?.get("code") === cert.code && fetcher.formData.get("remoteDomain") === domain
+                        ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
+                        : <Trash2 aria-hidden="true" />}
+                      {text.dookiRemoveDomain}
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>{text.dookiRemoveDomainTitle(domain)}</AlertDialogTitle>
+                      <AlertDialogDescription>{text.dookiRemoveDomainDescription(label(cert))}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() => fetcher.submit({ intent: "removeDookiDomain", code: cert.code, remoteDomain: domain }, { method: "post" })}
+                      >
+                        {text.dookiRemoveDomain}
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -786,7 +817,7 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
   useActionToast(rotateFetcher, revalidate);
 
   return (
-    <article aria-labelledby="certificate-domain" className="overflow-hidden rounded-2xl border border-slate-200 bg-card shadow-card">
+    <article aria-labelledby="certificate-domain" className="overflow-hidden rounded-2xl border border-panel bg-card shadow-card">
       <div className="relative flex min-h-32 flex-col justify-center gap-3 overflow-hidden bg-linear-to-r from-[#112958] from-40% to-[#124b99] px-5 py-6 text-white sm:min-h-44 sm:px-8">
         <img src="/certificate.svg" alt="" className="pointer-events-none absolute top-1/2 right-0 h-full max-h-44 w-auto max-w-none -translate-y-1/2 max-xl:opacity-25" />
         <h2
@@ -809,19 +840,19 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
           </span>
         </div>
       </div>
-      <div className="divide-y divide-slate-100 px-5 sm:px-8">
+      <div className="divide-y divide-slate-100 dark:divide-border px-5 sm:px-8">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-5">
-          <h3 className="text-sm text-slate-600">{text.coverage}</h3>
+          <h3 className="text-sm text-caption">{text.coverage}</h3>
           <ul className="flex min-w-0 flex-wrap gap-2 text-sm">
             {coveredDomains(certificate).map((name) => (
-              <li key={name} className="rounded-md bg-slate-100 px-2 py-1 wrap-anywhere text-slate-700">{name}</li>
+              <li key={name} className="rounded-md bg-slate-100 dark:bg-secondary px-2 py-1 wrap-anywhere text-body">{name}</li>
             ))}
           </ul>
         </div>
         <DownloadActions certificate={certificate} fileType="crt" fetcher={rotateFetcher} locale={locale} />
         <DownloadActions certificate={certificate} fileType="key" fetcher={rotateFetcher} locale={locale} />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-2 py-3 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel bg-slate-50 dark:bg-background/50 px-2 py-3 sm:px-5">
         <ReplaceKey code={code} domain={domain} locale={locale} />
         <DeleteCertificate code={code} domain={domain} fetcher={deleteFetcher} locale={locale} />
       </div>
@@ -861,13 +892,13 @@ function CertificateManager() {
       />
       {certificates.length === 0 ? (
         <div className="px-4 py-12 text-center">
-          <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500" />
+          <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500 dark:text-muted-foreground" />
           <h2 className="mt-3 font-medium">{text.empty}</h2>
-          <p className="mt-1 text-sm text-slate-600">{text.emptyHint}</p>
+          <p className="mt-1 text-sm text-caption">{text.emptyHint}</p>
         </div>
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-[minmax(15rem,31%)_minmax(0,1fr)] lg:gap-6">
-          <section aria-labelledby="certificate-list-title" className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-card shadow-card">
+          <section aria-labelledby="certificate-list-title" className="flex min-w-0 flex-col rounded-2xl border border-panel bg-card shadow-card">
             <div className="space-y-3 p-3 md:p-4 lg:p-5">
               <div className="flex items-center gap-2">
                 <h2 id="certificate-list-title" className="font-semibold">{text.listTitle}</h2>
@@ -876,19 +907,19 @@ function CertificateManager() {
                 </Badge>
               </div>
               <div className="relative">
-                <Search aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-slate-500" />
+                <Search aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-slate-500 dark:text-muted-foreground" />
                 <Input
                   type="search"
                   aria-label={text.search}
                   placeholder={text.search}
                   autoComplete="off"
-                  className="border-slate-200 bg-slate-50 pl-10 shadow-none"
+                  className="border-panel bg-slate-50 pl-10 shadow-none dark:border-input dark:bg-background"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </div>
             </div>
-            <div role="radiogroup" aria-labelledby="certificate-list-title" className="max-h-40 space-y-1 overflow-y-auto overscroll-contain border-t border-slate-100 p-2 empty:hidden md:max-h-[max(22rem,calc(100dvh-23rem))]">
+            <div role="radiogroup" aria-labelledby="certificate-list-title" className="max-h-40 space-y-1 overflow-y-auto overscroll-contain border-t border-slate-100 dark:border-border p-2 empty:hidden md:max-h-[max(22rem,calc(100dvh-23rem))]">
               {matches.map((cert) => (
                 <label
                   key={cert.code}
@@ -902,11 +933,11 @@ function CertificateManager() {
                     checked={cert.code === selected.code}
                     onChange={() => setSelectedCode(cert.code)}
                   />
-                  <span className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 md:min-h-16 text-slate-700 transition-colors hover:bg-slate-50 peer-checked:bg-blue-50 peer-checked:text-blue-800 peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+                  <span className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 md:min-h-16 text-body transition-colors peer-not-checked:hover:bg-secondary peer-checked:bg-accent peer-checked:text-accent-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
                     <Globe aria-hidden="true" className="size-5 shrink-0" />
                     <span className="min-w-0 flex-1 max-md:flex max-md:items-center max-md:justify-between max-md:gap-2">
                       <span className="line-clamp-2 text-sm font-medium wrap-anywhere" title={cert.label}>{cert.label}</span>
-                      <span className="block shrink-0 text-xs text-slate-600 md:mt-1">{cert.algorithm || text.unknownAlgorithm}</span>
+                      <span className="block shrink-0 text-xs text-caption md:mt-1">{cert.algorithm || text.unknownAlgorithm}</span>
                     </span>
                     {cert.code === selected.code && <ChevronRight aria-hidden="true" className="size-4 shrink-0" />}
                   </span>
@@ -919,7 +950,7 @@ function CertificateManager() {
           </div>
           {!matches.length && (
             <div className="px-4 py-12 text-center">
-              <SearchX aria-hidden="true" className="mx-auto size-9 text-slate-500" />
+              <SearchX aria-hidden="true" className="mx-auto size-9 text-slate-500 dark:text-muted-foreground" />
               <h2 className="mt-3 font-medium">{text.noMatches}</h2>
               <Button className="mt-3" variant="outline" onClick={() => setQuery("")}>{text.clearSearch}</Button>
             </div>
@@ -935,14 +966,14 @@ export default function CertificatesPage() {
   const text = messages[locale].certificates;
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-950 lg:flex">
+    <div className="min-h-dvh bg-slate-50 text-slate-950 lg:flex dark:bg-background dark:text-foreground">
       <ConsoleSidebar locale={locale} />
       <main className="mx-auto min-w-0 max-w-7xl flex-1 space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-8 xl:px-8">
         {cloudSync ? (
           <>
             <div>
               <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{text.cloudSync}</h1>
-              <p className="mt-1 text-sm text-slate-600">{text.cloudSyncDescription}</p>
+              <p className="mt-1 text-sm text-caption">{text.cloudSyncDescription}</p>
             </div>
             <CloudSyncPanel />
           </>

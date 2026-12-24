@@ -8,7 +8,7 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-blue-100 text-blue-800",
+        default: "bg-blue-100 text-accent-foreground dark:bg-accent",
         secondary: "bg-secondary text-secondary-foreground",
       },
     },
