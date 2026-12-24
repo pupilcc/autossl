@@ -3,15 +3,11 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
-  return (
-    <div className="relative w-full overflow-x-auto">
-      <table className={cn("w-full min-w-[820px] caption-bottom text-sm", className)} {...props} />
-    </div>
-  );
+  return <table className={cn("w-full caption-bottom text-sm", className)} {...props} />;
 }
 
 function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
-  return <thead className={cn("border-b bg-secondary/60", className)} {...props} />;
+  return <thead className={cn("border-b bg-secondary", className)} {...props} />;
 }
 
 function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
@@ -25,14 +21,14 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
     <th
-      className={cn("h-11 px-4 text-left align-middle text-xs font-semibold text-muted-foreground", className)}
+      className={cn("h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground first:pl-6 last:pr-6", className)}
       {...props}
     />
   );
 }
 
 function TableCell({ className, ...props }: React.ComponentProps<"td">) {
-  return <td className={cn("px-4 py-4 align-middle", className)} {...props} />;
+  return <td className={cn("align-middle lg:px-3 lg:py-3 lg:first:pl-6 lg:last:pr-6", className)} {...props} />;
 }
 
 export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow };

@@ -1,47 +1,21 @@
 @import "tailwindcss";
-
-:root {
-  --radius: 0.25rem;
-  --background: 220 14% 96%;
-  --foreground: 0 0% 9%;
-  --card: 0 0% 100%;
-  --card-foreground: 0 0% 9%;
-  --primary: 221 83% 53%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 220 13% 91%;
-  --secondary-foreground: 0 0% 13%;
-  --muted: 220 12% 93%;
-  --muted-foreground: 220 9% 38%;
-  --accent: 31 95% 56%;
-  --accent-foreground: 0 0% 7%;
-  --destructive: 0 72% 46%;
-  --destructive-foreground: 0 0% 100%;
-  --border: 220 10% 76%;
-  --input: 220 10% 64%;
-  --ring: 221 83% 53%;
-}
+@import "./boardui.css";
 
 @theme inline {
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-border: hsl(var(--border));
-  --color-input: hsl(var(--input));
-  --color-ring: hsl(var(--ring));
-  --radius-sm: calc(var(--radius) - 2px);
-  --radius-md: var(--radius);
-  --radius-lg: calc(var(--radius) + 2px);
+  --color-background: var(--color-neutral-100);
+  --color-foreground: var(--color-neutral-950);
+  --color-card: var(--color-white);
+  --color-card-foreground: var(--color-neutral-950);
+  --color-primary: var(--color-blue-600);
+  --color-primary-foreground: var(--color-white);
+  --color-secondary: var(--color-neutral-100);
+  --color-secondary-foreground: var(--color-neutral-800);
+  --color-muted-foreground: var(--color-neutral-600);
+  --color-destructive: var(--color-red-600);
+  --color-destructive-foreground: var(--color-white);
+  --color-border: var(--color-neutral-200);
+  --color-input: var(--color-neutral-300);
+  --color-ring: var(--color-blue-500);
 }
 
 @layer base {
@@ -55,18 +29,15 @@
 
   body {
     @apply min-h-screen bg-background text-foreground antialiased;
-    font-family:
-      Arial, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-      "Segoe UI", sans-serif;
-    letter-spacing: 0;
+    caret-color: var(--color-primary);
   }
 
   ::selection {
-    background: hsl(var(--accent) / 0.45);
+    background: var(--color-blue-100);
   }
 
   :focus-visible {
-    outline-color: hsl(var(--ring));
+    outline-color: var(--color-ring);
   }
 }
 

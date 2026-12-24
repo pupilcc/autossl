@@ -5,18 +5,20 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-sm text-sm font-medium transition-colors duration-200 active:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4",
+  "inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-2lg text-sm font-medium transition duration-150 active:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none [&_svg]:pointer-events-none [&_svg]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default: "bg-button-primary text-primary-foreground shadow-xs hover:brightness-105",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+          "bg-button-danger text-destructive-foreground shadow-xs hover:brightness-105",
         outline:
-          "border border-border bg-card text-foreground hover:bg-secondary",
+          "border bg-card text-foreground shadow-xs hover:border-input hover:bg-secondary",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "text-foreground hover:bg-secondary",
+        grouped:
+          "rounded-none bg-card hover:bg-secondary focus-visible:relative focus-visible:z-10 focus-visible:ring-inset focus-visible:ring-offset-0",
       },
       size: {
         default: "h-11 px-4 py-2",
@@ -49,4 +51,14 @@ function Button({
   );
 }
 
-export { Button, buttonVariants };
+function ButtonGroup({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      role="group"
+      className={cn("isolate inline-flex items-stretch divide-x overflow-hidden rounded-2lg border bg-card shadow-xs", className)}
+      {...props}
+    />
+  );
+}
+
+export { Button, ButtonGroup, buttonVariants };

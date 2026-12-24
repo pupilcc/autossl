@@ -3,22 +3,11 @@ import { Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Locale } from "@/lib/i18n";
 
-export function LanguageSwitcher({
-  locale,
-  inverted = false,
-}: {
-  locale: Locale;
-  inverted?: boolean;
-}) {
+export function LanguageSwitcher({ locale }: { locale: Locale }) {
   const target = locale === "en" ? "zh-CN" : "en";
 
   return (
-    <Button
-      asChild
-      variant="ghost"
-      size="sm"
-      className={inverted ? "text-card hover:bg-card/10 hover:text-card" : undefined}
-    >
+    <Button asChild variant="ghost" size="sm">
       <a
         href={`?lang=${target}`}
         hrefLang={target}
