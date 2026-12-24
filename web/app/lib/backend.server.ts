@@ -8,6 +8,7 @@ export type Certificate = {
   domain: string;
   algorithm: string;
   dnsNames: string[] | null;
+  dookiAutoSync?: boolean;
   cert: string;
   key: string;
 };
@@ -77,6 +78,26 @@ export function createCertificate(token: string, domain: string, algorithm: stri
 
 export function rekeyCertificate(token: string, code: string) {
   return backendRequest<void>(`/${encodeURIComponent(code)}/rekey`, { method: "POST" }, token);
+}
+
+export function uploadDooki(token: string, code: string) {
+  return backendRequest<{ changed: boolean }>(
+    `/${encodeURIComponent(code)}/dooki`,
+    { method: "POST" },
+    token,
+  );
+}
+
+export function setDookiAutoSync(token: string, code: string, enabled: boolean) {
+  return backendRequest<void>(
+    `/${encodeURIComponent(code)}/dooki/auto-sync`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    },
+    token,
+  );
 }
 
 export function deleteCertificate(token: string, code: string) {

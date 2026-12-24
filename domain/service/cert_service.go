@@ -3,9 +3,11 @@ package service
 import (
 	"autossl/domain/model"
 	"autossl/infrastructure/acme"
+	"autossl/infrastructure/dooki"
 	"autossl/infrastructure/exception"
 	"autossl/infrastructure/repository"
 	"autossl/infrastructure/util"
+	"context"
 	"crypto/ecdsa"
 	"crypto/md5"
 	"crypto/rsa"
@@ -127,7 +129,13 @@ func ListCert() ([]*model.Cert, error) {
 
 	dm := strings.TrimRight(os.Getenv("DOMAIN"), "/")
 	url := dm + "/dl/"
+	dookiConfigured := dooki.Configured()
 	for _, cert := range list {
+		if dookiConfigured {
+			_, err := os.Stat(dookiPath(cert.Code))
+			enabled := err == nil
+			cert.DookiAutoSync = &enabled
+		}
 		if leaf := readCertificate(acme.File(cert.Domain, cert.Code, ".crt")); leaf != nil {
 			cert.DNSNames = leaf.DNSNames
 			cert.Algorithm = keyAlgorithm(leaf)
@@ -250,25 +258,40 @@ func keyAlgorithm(cert *x509.Certificate) string {
 	}
 }
 
-func RekeyCert(code string) error {
+func lockCertificate(code string) (*model.Cert, func(), error) {
 	repo := repository.GetCertRepo()
 	cert, err := repo.FindByCode(code)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	mutex := domainLock(cert.Domain)
 	if !mutex.TryLock() {
-		return ErrCertificateBusy
+		return nil, nil, ErrCertificateBusy
 	}
-	defer mutex.Unlock()
 	if _, err = repo.FindByCode(code); err != nil {
+		mutex.Unlock()
+		return nil, nil, err
+	}
+	return cert, mutex.Unlock, nil
+}
+
+func RekeyCert(code string) error {
+	cert, unlock, err := lockCertificate(code)
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	leaf := readCertificate(acme.File(cert.Domain, code, ".crt"))
 	if leaf == nil {
 		return errors.New("cannot read the current certificate")
 	}
-	return acme.Rekey(cert.Domain, code, leaf)
+	if err := acme.Rekey(cert.Domain, code, leaf); err != nil {
+		return err
+	}
+	if _, err := syncDooki(context.Background(), cert, dookiAuto); err != nil {
+		return fmt.Errorf("%w: %w", ErrDookiRekey, err)
+	}
+	return nil
 }
 
 func DeleteCert(code string) error {

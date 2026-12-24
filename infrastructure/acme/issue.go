@@ -103,6 +103,17 @@ func Remove(name, code string) error {
 	return os.RemoveAll(domainDir(name, code))
 }
 
+func ReadPair(name, code string) ([]byte, []byte, error) {
+	renewalLock.RLock()
+	defer renewalLock.RUnlock()
+	chain, err := os.ReadFile(File(name, code, ".crt"))
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := os.ReadFile(File(name, code, ".key"))
+	return chain, key, err
+}
+
 func Cron() error {
 	renewalLock.Lock()
 	defer renewalLock.Unlock()

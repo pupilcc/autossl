@@ -118,6 +118,7 @@ docker compose up -d
 | `ADMIN_PASSWORD` | 控制台密码和 JWT 签名密钥，请使用足够长的随机值。 |
 | `DOWNLOAD_AUTH_ENABLED` | 仅 `true` 启用下载鉴权；未设置或其他值保持原有的免令牌下载。 |
 | `DOWNLOAD_AUTH_TOKEN` | 下载鉴权令牌；启用下载鉴权时必填。 |
+| `DOOKI_API_TOKEN` | 可选。Dooki CDN 个人访问令牌，需要目标主域名的 `ssl:write` 权限。未配置时隐藏上传入口并暂停自动同步。 |
 | `ACME_CA` | acme.sh CA 名称，例如 `letsencrypt`。 |
 | `ACME_EMAIL` | ACME 账户邮箱。 |
 | `ACME_DNS` | acme.sh DNS 钩子；Cloudflare 验证区域使用 `dns_cf`。 |
@@ -153,6 +154,22 @@ docker compose up -d
 在证书列表中点击 **更换密钥**，确认后 AutoSSL 会使用当前 ACME 和 DNS 配置，为原证书的域名生成新的 P-384 私钥并重签。校验成功后，原下载链接会提供配套的新证书和私钥。
 
 控制台会为每张证书提供独立的 `.crt` 和 `.key` URL。两个下载码可以分别轮换，轮换后对应的旧 URL 会立即失效。私钥响应带有 `Cache-Control: no-store`；仍应将私钥 URL 视为机密信息，并且只通过 HTTPS 暴露 AutoSSL。
+
+### 上传到 Dooki CDN
+
+1. 在 Dooki 控制台的「API 令牌」页面创建个人访问令牌，仅授权需要同步的主域名和 `ssl:write` 权限。
+2. 在 AutoSSL 服务端设置共享环境变量 `DOOKI_API_TOKEN`，只填令牌值，无需加 `Bearer` 前缀。新域名的自动同步默认关闭。
+3. 在证书列表中找到目标域名，打开该域名下的 **Dooki 自动同步** 开关，核对域名并确认 **上传并开启自动同步**。首次上传成功后，设置才会生效。其他域名的设置不变。
+
+**上传会将覆盖的站点切换到自定义证书模式，可能替换已有证书。** 请先确认目标主域名已在 Dooki 中创建，证书覆盖所需站点。
+
+AutoSSL 通过 HTTPS 将基础域名、完整 PEM 证书链和私钥发送到 Dooki 的 Certimate Webhook。Dooki 自动匹配主域名，无需填写 ID 或安装 Certimate。
+
+只有开启同步的域名会在更换密钥并重签成功后立即同步。每天的续期任务结束后，AutoSSL 只推送这些域名中证书链有变化的证书。同步失败时保留本地新证书，下次续期任务会重试。
+
+点击 **上传到 Dooki** 可单次上传，不会改变开关状态。关闭某个域名的开关会停止其自动上传，并保留 Dooki 上已有的证书。
+
+同步记录保存在 `/root/data/cert/<code>/dooki.sha256`，请持久化 `/root/data`。删除 AutoSSL 证书会移除本地同步记录，Dooki 上的证书仍会保留。
 
 ### 下载鉴权
 

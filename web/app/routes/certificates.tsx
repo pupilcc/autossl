@@ -1,6 +1,7 @@
 import {
   Check,
   Clipboard,
+  CloudUpload,
   KeyRound,
   LoaderCircle,
   LogOut,
@@ -33,7 +34,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -43,6 +44,9 @@ import {
   listCertificates,
   rekeyCertificate,
   rotateDownloadCode,
+  setDookiAutoSync,
+  uploadDooki,
+  type Certificate,
 } from "@/lib/backend.server";
 import { getLocale, messages, type Locale } from "@/lib/i18n";
 import {
@@ -112,10 +116,22 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       return { ok: true, message: text.created(domain) };
     }
 
-    if (intent === "delete" || intent === "rekey") {
+    if (intent === "delete" || intent === "rekey" || intent === "dooki" || intent === "dookiAutoSync") {
       const code = String(formData.get("code") ?? "");
       if (!/^[A-Za-z0-9_-]+$/.test(code)) {
         return { ok: false, message: text.invalidCertificate };
+      }
+      if (intent === "dooki") {
+        const { changed } = await uploadDooki(session.token, code);
+        return { ok: true, message: changed ? text.dookiUploaded : text.dookiUnchanged };
+      }
+      if (intent === "dookiAutoSync") {
+        const enabled = formData.get("enabled");
+        if (enabled !== "true" && enabled !== "false") {
+          return { ok: false, message: text.unknownAction };
+        }
+        await setDookiAutoSync(session.token, code, enabled === "true");
+        return { ok: true, message: enabled === "true" ? text.dookiEnabled : text.dookiDisabled };
       }
       if (intent === "rekey") {
         await rekeyCertificate(session.token, code);
@@ -148,6 +164,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     }
     if (error instanceof BackendError && error.code === "acme_incorrect_txt_record") {
       return { ok: false, message: text.incorrectTxtRecord };
+    }
+    if (error instanceof BackendError && error.code && Object.hasOwn(text.dookiErrors, error.code)) {
+      return { ok: false, message: text.dookiErrors[error.code as keyof typeof text.dookiErrors] };
     }
     return {
       ok: false,
@@ -350,6 +369,88 @@ function DeleteCertificate({
   );
 }
 
+function DookiAutoSync({ certificate, locale }: { certificate: Certificate; locale: Locale }) {
+  const text = messages[locale].certificates;
+  const fetcher = useFetcher<ActionResult>();
+  useActionToast(fetcher);
+  const enabled = certificate.dookiAutoSync;
+
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={`${certificate.domain} · ${text.dookiAutoSync}`}
+          variant="ghost"
+          className="group col-start-2 w-fit px-0 text-xs"
+          disabled={fetcher.state !== "idle"}
+        >
+          <span aria-hidden="true" className="flex h-5 w-9 items-center rounded-full bg-muted-foreground p-0.5 group-aria-checked:bg-primary">
+            <span className="size-4 rounded-full bg-card motion-safe:transition-transform group-aria-checked:translate-x-4" />
+          </span>
+          {text.dookiAutoSync}
+          {fetcher.state !== "idle" && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="wrap-anywhere">
+            {enabled ? text.dookiDisableTitle(certificate.domain) : text.dookiEnableTitle(certificate.domain)}
+          </AlertDialogTitle>
+          <AlertDialogDescription>{enabled ? text.dookiDisableDescription : text.dookiEnableDescription}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
+          <AlertDialogAction
+            className={buttonVariants()}
+            onClick={() => fetcher.submit(
+              { intent: "dookiAutoSync", code: certificate.code, enabled: String(!enabled) },
+              { method: "post" },
+            )}
+          >
+            {enabled ? text.dookiDisable : text.dookiEnable}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function UploadDooki({ certificate, locale }: { certificate: Certificate; locale: Locale }) {
+  const text = messages[locale].certificates;
+  const fetcher = useFetcher<ActionResult>();
+  useActionToast(fetcher);
+  const submitting = fetcher.state !== "idle";
+
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button type="button" variant="outline" disabled={submitting}>
+          {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}
+          {submitting ? text.dookiUploading : text.dookiUpload}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="wrap-anywhere">{text.dookiTitle(certificate.domain)}</AlertDialogTitle>
+          <AlertDialogDescription>{text.dookiDescription}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
+          <AlertDialogAction
+            className={buttonVariants()}
+            onClick={() => fetcher.submit({ intent: "dooki", code: certificate.code }, { method: "post" })}
+          >
+            {text.dookiConfirm}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function ReplaceKey({ code, domain, locale }: { code: string; domain: string; locale: Locale }) {
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
@@ -532,6 +633,7 @@ export default function CertificatesPage() {
                           : [certificate.domain, `*.${certificate.domain}`]
                         ).join(" + ")}
                       </p>
+                      {certificate.dookiAutoSync !== undefined && <DookiAutoSync certificate={certificate} locale={locale} />}
                     </div>
 
                     <dl className="grid grid-cols-2 gap-3 border-y py-3 text-xs sm:max-w-sm lg:block lg:border-y-0 lg:border-l lg:py-0 lg:pl-5">
@@ -564,6 +666,7 @@ export default function CertificatesPage() {
                         fetcher={rotateFetcher}
                         locale={locale}
                       />
+                      {certificate.dookiAutoSync !== undefined && <UploadDooki certificate={certificate} locale={locale} />}
                       <ReplaceKey code={certificate.code} domain={certificate.domain} locale={locale} />
                       <DeleteCertificate
                         code={certificate.code}

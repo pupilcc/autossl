@@ -4,6 +4,8 @@ import (
 	"autossl/domain/model"
 	"autossl/domain/service"
 	"autossl/infrastructure/acme"
+	"autossl/infrastructure/dooki"
+	"autossl/infrastructure/ent"
 	"autossl/infrastructure/exception"
 	"errors"
 	"github.com/labstack/echo/v4"
@@ -38,9 +40,54 @@ func Generate(c echo.Context) error {
 
 func RekeyCert(c echo.Context) error {
 	if err := service.RekeyCert(c.Param("code")); err != nil {
+		if errors.Is(err, service.ErrDookiRekey) {
+			return c.JSON(http.StatusBadGateway, echo.Map{"code": "dooki_rekey_sync_failed", "message": service.ErrDookiRekey.Error()})
+		}
 		return certificateIssueError(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
+}
+
+func UploadDooki(c echo.Context) error {
+	changed, err := service.UploadDooki(c.Request().Context(), c.Param("code"))
+	if err != nil {
+		return dookiError(c, err)
+	}
+	return c.JSON(http.StatusOK, echo.Map{"changed": changed})
+}
+
+func SetDookiAutoSync(c echo.Context) error {
+	var settings struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.Bind(&settings); err != nil || settings.Enabled == nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "enabled must be a boolean")
+	}
+	if err := service.SetDookiAutoSync(c.Request().Context(), c.Param("code"), *settings.Enabled); err != nil {
+		return dookiError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
+func dookiError(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, service.ErrCertificateBusy):
+		return certificateIssueError(c, err)
+	case ent.IsNotFound(err):
+		return echo.NewHTTPError(http.StatusNotFound, "certificate not found")
+	case errors.Is(err, dooki.ErrToken):
+		return c.JSON(http.StatusBadGateway, echo.Map{"code": "dooki_token", "message": err.Error()})
+	case errors.Is(err, dooki.ErrRateLimited):
+		return c.JSON(http.StatusTooManyRequests, echo.Map{"code": "dooki_rate_limit", "message": err.Error()})
+	case errors.Is(err, dooki.ErrRejected):
+		return c.JSON(http.StatusUnprocessableEntity, echo.Map{"code": "dooki_rejected", "message": err.Error()})
+	case errors.Is(err, service.ErrDookiState):
+		return c.JSON(http.StatusInternalServerError, echo.Map{"code": "dooki_state", "message": err.Error()})
+	case errors.Is(err, service.ErrDookiDisable):
+		return c.JSON(http.StatusInternalServerError, echo.Map{"code": "dooki_disable", "message": err.Error()})
+	default:
+		return echo.NewHTTPError(http.StatusBadGateway, "Dooki upload failed")
+	}
 }
 
 func certificateIssueError(c echo.Context, err error) error {

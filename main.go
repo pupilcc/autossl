@@ -3,6 +3,7 @@ package main
 import (
 	"autossl/api"
 	"autossl/config"
+	"autossl/domain/service"
 	"autossl/infrastructure/acme"
 	"autossl/infrastructure/database"
 	"github.com/golang-jwt/jwt/v5"
@@ -52,6 +53,7 @@ func main() {
 	c := cron.New()
 	_, err := c.AddFunc("30 1 * * *", func() {
 		err := acme.Cron()
+		service.SyncDooki()
 		if err != nil {
 			log.Fatal(err)
 		}
