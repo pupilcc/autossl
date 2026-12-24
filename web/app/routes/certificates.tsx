@@ -1,5 +1,7 @@
 import {
   ChevronDown,
+  ChevronRight,
+  Cloud,
   CloudUpload,
   Copy,
   FileBadge,
@@ -10,10 +12,13 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Search,
+  SearchX,
   ShieldCheck,
   Trash2,
+  X,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Form,
   redirect,
@@ -42,7 +47,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button, ButtonGroup, buttonVariants } from "@/components/ui/button";
 import { Input, inputStyles } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   BackendError,
   createCertificate,
@@ -200,74 +204,114 @@ function useActionToast(fetcher: ActionFetcher, onSuccess?: () => void) {
   }, [fetcher.data, fetcher.state, onSuccess]);
 }
 
-function AddCertificateForm({ locale }: { locale: Locale }) {
+function AddCertificateForm({ locale, empty, onIssued }: {
+  locale: Locale;
+  empty: boolean;
+  onIssued: (domain: string) => void;
+}) {
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
-  const formRef = useRef<HTMLFormElement>(null);
-  useActionToast(fetcher, () => formRef.current?.reset());
+  const domainRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const submitting = fetcher.state !== "idle";
+  const open = empty || expanded || submitting;
+
+  useActionToast(fetcher, () => {
+    if (domainRef.current) {
+      onIssued(domainRef.current.value.trim().toLowerCase());
+      domainRef.current.form?.reset();
+    }
+    setExpanded(false);
+    triggerRef.current?.focus();
+  });
+
+  useEffect(() => {
+    if (expanded) domainRef.current?.focus();
+  }, [expanded]);
 
   return (
-    <section className="rounded-2xl border bg-card p-4 shadow-card sm:p-6" aria-labelledby="issue-title">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="issue-title" className="text-title-3-semibold">{text.issueTitle}</h2>
-        <div className="flex flex-wrap items-center gap-2 text-caption-1-medium text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <ShieldCheck aria-hidden="true" className="size-4" />
-            {text.dnsVerification}
-          </span>
-          <span className="border-l border-input pl-2">{text.rootAndWildcard}</span>
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{text.resources}</h1>
+          <p className="mt-1 hidden text-sm text-slate-600 sm:block">{text.description}</p>
         </div>
-      </div>
-      <fetcher.Form
-        ref={formRef}
-        method="post"
-        className="grid gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_13rem_auto]"
-      >
-        <input type="hidden" name="intent" value="create" />
-        <Label htmlFor="domain">{text.baseDomain}</Label>
-        <div className="relative md:col-start-1 md:row-start-2">
-          <Globe aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-muted-foreground" />
-          <Input
-            id="domain"
-            name="domain"
-            inputMode="url"
-            autoComplete="off"
-            placeholder="example.com"
-            className="pl-10"
-            pattern="(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
-            title={text.domainValidation}
-            aria-describedby="domain-hint"
-            required
+        {!empty && (
+          <Button
+            ref={triggerRef}
+            variant={open ? "outline" : "default"}
+            aria-expanded={open}
+            aria-controls="issue-panel"
             disabled={submitting}
-          />
-        </div>
-        <p id="domain-hint" className="text-xs text-muted-foreground md:col-start-1 md:row-start-3">
-          {text.domainHint}
-        </p>
-        <Label htmlFor="algorithm" className="mt-2 md:col-start-2 md:row-start-1 md:mt-0">{text.keyAlgorithm}</Label>
-        <div className="relative md:col-start-2 md:row-start-2">
-          <select
-            id="algorithm"
-            name="algorithm"
-            defaultValue={defaultKeyAlgorithm}
-            disabled={submitting}
-            className={cn(inputStyles, "cursor-pointer appearance-none pr-10")}
+            onClick={() => setExpanded(!expanded)}
           >
-            {keyAlgorithms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
+            {open ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
+            {open ? text.cancel : text.issueTitle}
+          </Button>
+        )}
+      </div>
+      <section id="issue-panel" hidden={!open} className="rounded-2xl border border-slate-200 bg-card p-4 shadow-card sm:p-6" aria-labelledby="issue-title">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="issue-title" className="text-title-3-semibold">{text.issueTitle}</h2>
+          <div className="flex flex-wrap items-center gap-2 text-caption-1-medium text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck aria-hidden="true" className="size-4" />
+              {text.dnsVerification}
+            </span>
+            <span className="border-l border-input pl-2">{text.rootAndWildcard}</span>
+          </div>
         </div>
-        <Button
-          type="submit"
-          className="mt-3 min-w-36 md:col-start-3 md:row-start-2 md:mt-0"
-          disabled={submitting}
+        <fetcher.Form
+          method="post"
+          className="grid gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_13rem_auto]"
         >
-          {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
-          {submitting ? text.issuing : text.issue}
-        </Button>
-      </fetcher.Form>
-    </section>
+          <input type="hidden" name="intent" value="create" />
+          <Label htmlFor="domain">{text.baseDomain}</Label>
+          <div className="relative md:col-start-1 md:row-start-2">
+            <Globe aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-muted-foreground" />
+            <Input
+              ref={domainRef}
+              id="domain"
+              name="domain"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="example.com"
+              className="pl-10"
+              pattern="(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
+              title={text.domainValidation}
+              aria-describedby="domain-hint"
+              required
+              disabled={submitting}
+            />
+          </div>
+          <p id="domain-hint" className="text-xs text-muted-foreground md:col-start-1 md:row-start-3">
+            {text.domainHint}
+          </p>
+          <Label htmlFor="algorithm" className="mt-2 md:col-start-2 md:row-start-1 md:mt-0">{text.keyAlgorithm}</Label>
+          <div className="relative md:col-start-2 md:row-start-2">
+            <select
+              id="algorithm"
+              name="algorithm"
+              defaultValue={defaultKeyAlgorithm}
+              disabled={submitting}
+              className={cn(inputStyles, "cursor-pointer appearance-none pr-10")}
+            >
+              {keyAlgorithms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
+          </div>
+          <Button
+            type="submit"
+            className="mt-3 min-w-36 md:col-start-3 md:row-start-2 md:mt-0"
+            disabled={submitting}
+          >
+            {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
+            {submitting ? text.issuing : text.issue}
+          </Button>
+        </fetcher.Form>
+      </section>
+    </>
   );
 }
 
@@ -313,9 +357,17 @@ function DownloadActions({
 
   const copyLabel = value ? text.copy(label) : text.notConfigured(label);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-body-medium first-letter:uppercase lg:hidden">{label}</span>
-      <ButtonGroup aria-label={`${domain} · ${label}`}>
+    <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+      <div className="flex items-center gap-3">
+        {fileType === "crt" ? (
+          <FileBadge aria-hidden="true" className="size-10 rounded-xl bg-blue-50 p-2.5 text-blue-700" />
+        ) : (
+          <LockKeyhole aria-hidden="true" className="size-10 rounded-xl bg-amber-50 p-2.5 text-amber-800" />
+        )}
+        <span className="text-body-medium first-letter:uppercase">{label}</span>
+        <span className="font-mono text-xs text-slate-500">.{fileType}</span>
+      </div>
+      <ButtonGroup className="max-sm:grow max-sm:*:flex-1" aria-label={`${domain} · ${label}`}>
         <Button
           type="button"
           variant="grouped"
@@ -340,7 +392,7 @@ function DownloadActions({
               title={text.rotateLabel(label)}
             >
               <RefreshCw aria-hidden="true" />
-              <span className="max-[360px]:hidden lg:max-xl:hidden">{text.rotate}</span>
+              {text.rotate}
             </Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
@@ -398,7 +450,7 @@ function DeleteCertificate({
           disabled={submitting}
         >
           <Trash2 aria-hidden="true" />
-          <span className="lg:hidden">{text.delete}</span>
+          {text.delete}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -444,14 +496,14 @@ function DookiAutoSync({ certificate, locale }: { certificate: Certificate; loca
           aria-checked={enabled}
           aria-label={`${certificate.domain} · ${text.dookiAutoSync}`}
           variant="ghost"
-          className="group px-1.5 text-xs"
+          className="group px-2 max-sm:px-1 max-sm:text-xs"
           disabled={fetcher.state !== "idle"}
         >
           <span aria-hidden="true" className="flex h-5 w-9 items-center rounded-full bg-neutral-400 p-0.5 group-aria-checked:bg-button-primary">
             <span className="size-4 rounded-full bg-card shadow-xs motion-safe:transition-transform group-aria-checked:translate-x-4" />
           </span>
           {text.autoSync}
-          {fetcher.state !== "idle" && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
+          {fetcher.formData?.get("code") === certificate.code && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -482,22 +534,22 @@ function UploadDooki({ certificate, locale }: { certificate: Certificate; locale
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
   useActionToast(fetcher);
-  const submitting = fetcher.state !== "idle";
+  const submitting = fetcher.formData?.get("code") === certificate.code;
 
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
-          className="min-w-11 max-md:px-1.5 max-md:text-xs"
-          disabled={submitting}
+          className="max-sm:px-2 max-sm:text-xs"
+          disabled={fetcher.state !== "idle"}
           title={text.dookiUpload}
           aria-label={`${submitting ? text.dookiUploading : text.dookiUpload} · ${certificate.domain}`}
         >
           {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}
-          <span className="lg:hidden">{submitting ? text.dookiUploading : text.dookiUpload}</span>
+          {submitting ? text.dookiUploading : text.dookiUpload}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -523,7 +575,7 @@ function ReplaceKey({ code, domain, locale }: { code: string; domain: string; lo
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
   useActionToast(fetcher);
-  const submitting = fetcher.state !== "idle";
+  const submitting = fetcher.formData?.get("code") === code;
 
   return (
     <AlertDialog>
@@ -533,12 +585,12 @@ function ReplaceKey({ code, domain, locale }: { code: string; domain: string; lo
           variant="ghost"
           size="sm"
           className="min-w-11"
-          disabled={submitting}
+          disabled={fetcher.state !== "idle"}
           title={text.rekey}
           aria-label={`${submitting ? text.rekeying : text.rekey} · ${domain}`}
         >
           {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
-          <span className="lg:max-xl:hidden">{submitting ? text.rekeying : text.rekey}</span>
+          {submitting ? text.rekeying : text.rekey}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -557,29 +609,108 @@ function ReplaceKey({ code, domain, locale }: { code: string; domain: string; lo
   );
 }
 
-export default function CertificatesPage() {
-  const { certificates, locale } = useLoaderData<typeof loader>();
+function coveredDomains(certificate: Certificate) {
+  return certificate.dnsNames?.length
+    ? certificate.dnsNames
+    : [certificate.domain, `*.${certificate.domain}`];
+}
+
+function CertificateDetails({ certificate, locale }: { certificate: Certificate; locale: Locale }) {
   const text = messages[locale].certificates;
+  const { domain, code, algorithm } = certificate;
   const deleteFetcher = useFetcher<ActionResult>();
   const rotateFetcher = useFetcher<ActionResult>();
   const { revalidate } = useRevalidator();
   useActionToast(deleteFetcher, revalidate);
   useActionToast(rotateFetcher, revalidate);
 
-  const showDooki = certificates.some((certificate) => certificate.dookiAutoSync !== undefined);
+  return (
+    <article aria-labelledby="certificate-domain" className="overflow-hidden rounded-2xl border border-slate-200 bg-card shadow-card">
+      <div className="relative flex min-h-32 flex-col justify-center gap-3 overflow-hidden bg-linear-to-r from-[#112958] from-40% to-[#124b99] px-5 py-6 text-white sm:min-h-44 sm:px-8">
+        <img src="/certificate.svg" alt="" className="pointer-events-none absolute top-1/2 right-0 h-full max-h-44 w-auto max-w-none -translate-y-1/2 max-lg:opacity-25" />
+        <h2
+          id="certificate-domain"
+          className={cn(
+            "relative font-semibold tracking-tight wrap-anywhere lg:pr-44",
+            domain.length > 32 ? "text-lg sm:text-xl" : "text-2xl sm:text-3xl",
+          )}
+        >
+          {domain}
+        </h2>
+        <div className="relative flex flex-wrap items-center gap-3 text-caption-1-medium text-blue-100 lg:pr-44">
+          <span className="flex items-center gap-1.5">
+            <KeyRound className="size-4" aria-hidden="true" />
+            {algorithm || text.unknownAlgorithm}
+          </span>
+          <span className="flex items-center gap-1.5 sm:border-l sm:border-blue-200/35 sm:pl-3">
+            <ShieldCheck className="size-4" aria-hidden="true" />
+            {text.dnsVerification}
+          </span>
+        </div>
+      </div>
+      <div className="divide-y divide-slate-100 px-5 sm:px-8">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-5">
+          <h3 className="text-sm text-slate-600">{text.coverage}</h3>
+          <ul className="flex min-w-0 flex-wrap gap-2 text-sm">
+            {coveredDomains(certificate).map((name) => (
+              <li key={name} className="rounded-md bg-slate-100 px-2 py-1 wrap-anywhere text-slate-700">{name}</li>
+            ))}
+          </ul>
+        </div>
+        <DownloadActions certificate={certificate} fileType="crt" fetcher={rotateFetcher} locale={locale} />
+        <DownloadActions certificate={certificate} fileType="key" fetcher={rotateFetcher} locale={locale} />
+        {certificate.dookiAutoSync !== undefined && (
+          <div className="flex flex-wrap items-center justify-between gap-2 py-4">
+            <h3 className="flex items-center gap-3 text-body-medium">
+              <Cloud aria-hidden="true" className="size-10 rounded-xl bg-slate-100 p-2.5 text-slate-700" />
+              Dooki CDN
+            </h3>
+            <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
+              <DookiAutoSync certificate={certificate} locale={locale} />
+              <UploadDooki certificate={certificate} locale={locale} />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-2 py-3 sm:px-5">
+        <ReplaceKey code={code} domain={domain} locale={locale} />
+        <DeleteCertificate code={code} domain={domain} fetcher={deleteFetcher} locale={locale} />
+      </div>
+    </article>
+  );
+}
+
+export default function CertificatesPage() {
+  const { certificates, locale } = useLoaderData<typeof loader>();
+  const text = messages[locale].certificates;
+  const [query, setQuery] = useState("");
+  const [domain, setDomain] = useState("");
+  const selectedRow = useRef<HTMLLabelElement>(null);
+  const search = query.trim().toLowerCase();
+  const matches = search
+    ? certificates.filter((cert) =>
+        cert.domain.toLowerCase().includes(search) ||
+        coveredDomains(cert).some((name) => name.toLowerCase().includes(search))
+      )
+    : certificates;
+  const selected = matches.find((cert) => cert.domain === domain) ?? matches[0] ?? certificates[0];
+
+  useEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [selected?.code, search]);
 
   return (
-    <>
-      <header className="border-b bg-card">
+    <div className="min-h-screen bg-slate-50 text-slate-950">
+      <header className="border-b border-slate-200 bg-card">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5 text-title-3-semibold">
-            <span className="grid size-9 place-items-center rounded-2lg bg-button-primary text-primary-foreground shadow-xs">
-              <ShieldCheck aria-hidden="true" className="size-5" />
+            <span className="grid size-9 place-items-center rounded-2lg bg-[#112958] text-sky-200">
+              <ShieldCheck aria-hidden="true" className="size-6" />
             </span>
             AutoSSL
           </div>
           <div className="flex items-center sm:gap-2">
-            <span className="mr-2 hidden items-center gap-2 border-r pr-5 text-caption-1-medium text-muted-foreground sm:flex">
+            <span className="mr-2 hidden items-center gap-2 border-r border-slate-200 pr-5 text-caption-1-medium text-slate-600 sm:flex">
               <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
               {text.apiOnline}
             </span>
@@ -596,108 +727,83 @@ export default function CertificatesPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:space-y-6 sm:px-6 sm:py-8 lg:px-8">
-        <div>
-          <h1 className="text-title-1-semibold">{text.resources}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{text.description}</p>
-        </div>
-        <AddCertificateForm locale={locale} />
-
-        <section aria-labelledby="certificate-list-title" className="rounded-2xl border bg-card shadow-card">
-          <div className="flex items-center gap-2 px-4 py-4 sm:px-6">
-            <h2 id="certificate-list-title" className="text-title-3-semibold">{text.listTitle}</h2>
-            <Badge className="min-w-6">{certificates.length}</Badge>
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-8 lg:px-8">
+        <AddCertificateForm
+          locale={locale}
+          empty={!certificates.length}
+          onIssued={(name) => {
+            setQuery("");
+            setDomain(name);
+          }}
+        />
+        {certificates.length === 0 ? (
+          <div className="px-4 py-12 text-center">
+            <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500" />
+            <h2 className="mt-3 font-medium">{text.empty}</h2>
+            <p className="mt-1 text-sm text-slate-600">{text.emptyHint}</p>
           </div>
-          {certificates.length === 0 ? (
-            <div className="border-t px-4 py-12 text-center">
-              <FileBadge aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
-              <h3 className="mt-3 font-medium">{text.empty}</h3>
-              <p className="mt-1 text-sm text-muted-foreground">{text.emptyHint}</p>
-            </div>
-          ) : (
-            <Table aria-labelledby="certificate-list-title" className="border-t max-lg:block">
-              <TableHeader className="sticky top-0 z-10 shadow-xs max-lg:hidden">
-                <TableRow>
-                  <TableHead scope="col">{text.domain}</TableHead>
-                  <TableHead scope="col">{text.keyAlgorithm}</TableHead>
-                  <TableHead scope="col">
-                    <div className="flex items-center gap-1.5">
-                      <FileBadge aria-hidden="true" className="size-4" />
-                      <span className="first-letter:uppercase">{text.certificateUrl}</span>
-                    </div>
-                  </TableHead>
-                  <TableHead scope="col">
-                    <div className="flex items-center gap-1.5">
-                      <LockKeyhole aria-hidden="true" className="size-4" />
-                      <span className="first-letter:uppercase">{text.privateKeyUrl}</span>
-                    </div>
-                  </TableHead>
-                  {showDooki && <TableHead scope="col">Dooki CDN</TableHead>}
-                  <TableHead scope="col" className="text-right">{text.actions}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="max-lg:block">
-                {certificates.map((certificate) => (
-                  <TableRow
-                    key={certificate.code}
-                    className="max-lg:grid max-lg:gap-3 max-lg:p-4 md:max-lg:grid-cols-2 md:max-lg:gap-x-8 sm:max-lg:px-6 lg:[&_button]:scroll-mt-12"
+        ) : (
+          <div className="grid items-start gap-4 md:grid-cols-[minmax(15rem,31%)_minmax(0,1fr)] lg:gap-6">
+            <section aria-labelledby="certificate-list-title" className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-card shadow-card">
+              <div className="space-y-3 p-3 md:p-4 lg:p-5">
+                <div className="flex items-center gap-2">
+                  <h2 id="certificate-list-title" className="font-semibold">{text.listTitle}</h2>
+                  <Badge aria-live="polite" className="min-w-6">
+                    {search ? `${matches.length} / ${certificates.length}` : certificates.length}
+                  </Badge>
+                </div>
+                <div className="relative">
+                  <Search aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-slate-500" />
+                  <Input
+                    type="search"
+                    aria-label={text.search}
+                    placeholder={text.search}
+                    autoComplete="off"
+                    className="border-slate-200 bg-slate-50 pl-10 shadow-none"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </div>
+              </div>
+              <div role="radiogroup" aria-labelledby="certificate-list-title" className="max-h-40 space-y-1 overflow-y-auto overscroll-contain border-t border-slate-100 p-2 empty:hidden md:max-h-[max(22rem,calc(100dvh-23rem))]">
+                {matches.map((cert) => (
+                  <label
+                    key={cert.code}
+                    ref={cert.code === selected.code ? selectedRow : undefined}
+                    className="relative block scroll-my-2 cursor-pointer"
                   >
-                    <TableCell className="min-w-0 lg:w-full">
-                      <div className="flex items-center gap-3">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-2lg bg-blue-50 text-primary lg:max-xl:hidden">
-                          <Globe aria-hidden="true" className="size-5" />
-                        </span>
-                        <div className="min-w-0 wrap-anywhere">
-                          <h3 className="font-semibold">{certificate.domain}</h3>
-                          <p className="mt-1 text-xs leading-4 text-muted-foreground">
-                            {(certificate.dnsNames?.length
-                              ? certificate.dnsNames
-                              : [certificate.domain, `*.${certificate.domain}`]
-                            ).join(" · ")}
-                          </p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-2 md:max-lg:justify-end lg:flex-col lg:items-start lg:gap-1">
-                        <Badge variant="secondary">{certificate.algorithm || text.unknownAlgorithm}</Badge>
-                        <span className="whitespace-nowrap text-xs text-muted-foreground lg:pl-1.5">{text.dnsVerification}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <DownloadActions certificate={certificate} fileType="crt" fetcher={rotateFetcher} locale={locale} />
-                    </TableCell>
-                    <TableCell>
-                      <DownloadActions certificate={certificate} fileType="key" fetcher={rotateFetcher} locale={locale} />
-                    </TableCell>
-                    {showDooki && (
-                      <TableCell>
-                        {certificate.dookiAutoSync !== undefined && (
-                          <div className="flex flex-wrap items-center justify-between gap-1 lg:flex-nowrap">
-                            <DookiAutoSync certificate={certificate} locale={locale} />
-                            <UploadDooki certificate={certificate} locale={locale} />
-                          </div>
-                        )}
-                      </TableCell>
-                    )}
-                    <TableCell className="md:max-lg:col-start-2">
-                      <div className="flex items-center justify-between gap-1 max-md:border-t max-md:pt-2 md:justify-end">
-                        <ReplaceKey code={certificate.code} domain={certificate.domain} locale={locale} />
-                        <DeleteCertificate
-                          code={certificate.code}
-                          domain={certificate.domain}
-                          fetcher={deleteFetcher}
-                          locale={locale}
-                        />
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                    <input
+                      type="radio"
+                      name="certificate"
+                      className="peer sr-only"
+                      checked={cert.code === selected.code}
+                      onChange={() => setDomain(cert.domain)}
+                    />
+                    <span className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 md:min-h-16 text-slate-700 transition-colors hover:bg-slate-50 peer-checked:bg-blue-50 peer-checked:text-blue-800 peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+                      <Globe aria-hidden="true" className="size-5 shrink-0" />
+                      <span className="min-w-0 flex-1 max-md:flex max-md:items-center max-md:justify-between max-md:gap-2">
+                        <span className="line-clamp-2 text-sm font-medium wrap-anywhere" title={cert.domain}>{cert.domain}</span>
+                        <span className="block shrink-0 text-xs text-slate-600 md:mt-1">{cert.algorithm || text.unknownAlgorithm}</span>
+                      </span>
+                      {cert.code === selected.code && <ChevronRight aria-hidden="true" className="size-4 shrink-0" />}
+                    </span>
+                  </label>
                 ))}
-              </TableBody>
-            </Table>
-          )}
-        </section>
+              </div>
+            </section>
+            <div hidden={!matches.length}>
+              <CertificateDetails certificate={selected} locale={locale} />
+            </div>
+            {!matches.length && (
+              <div className="px-4 py-12 text-center">
+                <SearchX aria-hidden="true" className="mx-auto size-9 text-slate-500" />
+                <h2 className="mt-3 font-medium">{text.noMatches}</h2>
+                <Button className="mt-3" variant="outline" onClick={() => setQuery("")}>{text.clearSearch}</Button>
+              </div>
+            )}
+          </div>
+        )}
       </main>
-    </>
+    </div>
   );
 }
