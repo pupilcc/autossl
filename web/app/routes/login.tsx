@@ -22,8 +22,8 @@ import {
   getSession,
 } from "@/lib/session.server";
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: messages[data?.locale ?? "en"].login.metaTitle },
+export const meta: MetaFunction<typeof loader> = ({ loaderData }) => [
+  { title: messages[loaderData?.locale ?? "en"].login.metaTitle },
 ];
 
 export function loader({ request }: LoaderFunctionArgs) {

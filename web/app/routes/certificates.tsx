@@ -68,9 +68,9 @@ import {
   requireSession,
 } from "@/lib/session.server";
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => {
-  const text = messages[data?.locale ?? "en"].certificates;
-  return [{ title: data?.cloudSync ? `${text.cloudSync} · AutoSSL` : text.metaTitle }];
+export const meta: MetaFunction<typeof loader> = ({ loaderData }) => {
+  const text = messages[loaderData?.locale ?? "en"].certificates;
+  return [{ title: loaderData?.cloudSync ? `${text.cloudSync} · AutoSSL` : text.metaTitle }];
 };
 
 export type ActionResult = { ok: boolean; message: string };
@@ -86,11 +86,11 @@ const keyAlgorithms = [
   { value: "4096", label: "RSA 4096" },
 ];
 
-export async function loader({ request }: LoaderFunctionArgs) {
+export async function loader({ request, url }: LoaderFunctionArgs) {
   const locale = getLocale(request);
   const text = messages[locale].certificates;
   const session = requireSession(request);
-  const cloudSync = !!matchPath("/cloud-sync", new URL(request.url).pathname);
+  const cloudSync = !!matchPath("/cloud-sync", url.pathname);
   try {
     const [list, dooki] = await Promise.all([
       listCertificates(session.token),
