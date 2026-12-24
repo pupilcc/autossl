@@ -91,11 +91,16 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const text = messages[locale].certificates;
   const session = requireSession(request);
   try {
-    const [certificates, dooki] = await Promise.all([
+    const [list, dooki] = await Promise.all([
       listCertificates(session.token),
       getDookiSettings(session.token),
     ]);
-    certificates.sort((a, b) => domainCollator.compare(a.domain, b.domain));
+    list.sort((a, b) => domainCollator.compare(a.domain, b.domain));
+    const certificates = list.map((cert, index) => {
+      const duplicate = list[index - 1]?.domain === cert.domain || list[index + 1]?.domain === cert.domain;
+      const label = duplicate && cert.dnsNames?.length ? cert.dnsNames.join(", ") : cert.domain;
+      return { ...cert, label };
+    });
     return { certificates, dookiConfigured: dooki.configured, locale };
   } catch (error) {
     if (error instanceof BackendError && error.status === 401) {
@@ -506,7 +511,7 @@ function DeleteCertificate({
 
 function DookiSettings({ selected, onSelect }: {
   selected?: Certificate;
-  onSelect: (domain: string) => void;
+  onSelect: (code: string) => void;
 }) {
   const { certificates, dookiConfigured, locale } = useLoaderData<typeof loader>();
   const text = messages[locale].certificates;
@@ -590,12 +595,12 @@ function DookiSettings({ selected, onSelect }: {
               <select
                 id="dooki-domain"
                 className={cn(inputStyles, "cursor-pointer appearance-none truncate pr-10")}
-                value={selected.domain}
+                value={selected.code}
                 onChange={(event) => onSelect(event.target.value)}
                 disabled={submitting}
                 autoFocus
               >
-                {certificates.map((cert) => <option key={cert.code} value={cert.domain}>{cert.domain}</option>)}
+                {certificates.map((cert) => <option key={cert.code} value={cert.code}>{cert.label}</option>)}
               </select>
               <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
             </div>
@@ -826,11 +831,11 @@ export default function CertificatesPage() {
   const { certificates, locale } = useLoaderData<typeof loader>();
   const text = messages[locale].certificates;
   const [query, setQuery] = useState("");
-  const [domain, setDomain] = useState("");
+  const [selectedCode, setSelectedCode] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const selectDomain = (name: string) => {
+  const selectCertificate = (code: string) => {
     setQuery("");
-    setDomain(name);
+    setSelectedCode(code);
   };
   const selectedRow = useRef<HTMLLabelElement>(null);
   const search = query.trim().toLowerCase();
@@ -840,7 +845,7 @@ export default function CertificatesPage() {
         coveredDomains(cert).some((name) => name.toLowerCase().includes(search))
       )
     : certificates;
-  const selected = matches.find((cert) => cert.domain === domain) ?? matches[0] ?? certificates[0];
+  const selected = matches.find((cert) => cert.code === selectedCode) ?? matches[0] ?? certificates[0];
 
   useEffect(() => {
     selectedRow.current?.scrollIntoView({ block: "nearest" });
@@ -888,8 +893,12 @@ export default function CertificatesPage() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-8 lg:px-8">
-        {settingsOpen && <DookiSettings selected={selected} onSelect={selectDomain} />}
-        <AddCertificateForm locale={locale} empty={!certificates.length} onIssued={selectDomain} />
+        {settingsOpen && <DookiSettings selected={selected} onSelect={selectCertificate} />}
+        <AddCertificateForm
+          locale={locale}
+          empty={!certificates.length}
+          onIssued={(domain) => selectCertificate(certificates.find((cert) => cert.domain === domain)?.code ?? "")}
+        />
         {certificates.length === 0 ? (
           <div className="px-4 py-12 text-center">
             <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500" />
@@ -931,12 +940,12 @@ export default function CertificatesPage() {
                       name="certificate"
                       className="peer sr-only"
                       checked={cert.code === selected.code}
-                      onChange={() => setDomain(cert.domain)}
+                      onChange={() => setSelectedCode(cert.code)}
                     />
                     <span className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 md:min-h-16 text-slate-700 transition-colors hover:bg-slate-50 peer-checked:bg-blue-50 peer-checked:text-blue-800 peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
                       <Globe aria-hidden="true" className="size-5 shrink-0" />
                       <span className="min-w-0 flex-1 max-md:flex max-md:items-center max-md:justify-between max-md:gap-2">
-                        <span className="line-clamp-2 text-sm font-medium wrap-anywhere" title={cert.domain}>{cert.domain}</span>
+                        <span className="line-clamp-2 text-sm font-medium wrap-anywhere" title={cert.label}>{cert.label}</span>
                         <span className="block shrink-0 text-xs text-slate-600 md:mt-1">{cert.algorithm || text.unknownAlgorithm}</span>
                       </span>
                       {cert.code === selected.code && <ChevronRight aria-hidden="true" className="size-4 shrink-0" />}
