@@ -76,6 +76,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => [
 export type ActionResult = { ok: boolean; message: string };
 type ActionFetcher = ReturnType<typeof useFetcher<ActionResult>>;
 
+const domainCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const defaultKeyAlgorithm = "ec-384";
 const keyAlgorithms = [
   { value: defaultKeyAlgorithm, label: "ECDSA P-384" },
@@ -94,6 +95,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       listCertificates(session.token),
       getDookiSettings(session.token),
     ]);
+    certificates.sort((a, b) => domainCollator.compare(a.domain, b.domain));
     return { certificates, dookiConfigured: dooki.configured, locale };
   } catch (error) {
     if (error instanceof BackendError && error.status === 401) {
