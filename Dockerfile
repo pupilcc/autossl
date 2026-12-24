@@ -1,9 +1,9 @@
 FROM node:24-bookworm-slim AS web-builder
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
+COPY web/package.json web/yarn.lock web/.yarnrc.yml ./
+RUN corepack yarn install --immutable
 COPY web/ ./
-RUN npm run build && npm prune --omit=dev
+RUN corepack yarn build && corepack yarn workspaces focus --production
 
 FROM golang:1.21.1 AS go-builder
 RUN apt-get update && apt-get install -y gcc libc6-dev

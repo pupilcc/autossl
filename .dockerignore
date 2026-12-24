@@ -1,5 +1,6 @@
 .git
 .impeccable
 data
+web/.yarn
 web/build
 web/node_modules
