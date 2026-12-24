@@ -275,7 +275,7 @@ func lockCertificate(code string) (*model.Cert, func(), error) {
 	return cert, mutex.Unlock, nil
 }
 
-func RekeyCert(code string) error {
+func RekeyCert(code, keyLength string) error {
 	cert, unlock, err := lockCertificate(code)
 	if err != nil {
 		return err
@@ -285,7 +285,7 @@ func RekeyCert(code string) error {
 	if leaf == nil {
 		return errors.New("cannot read the current certificate")
 	}
-	if err := acme.Rekey(cert.Domain, code, leaf); err != nil {
+	if err := acme.Rekey(cert.Domain, code, keyLength, leaf); err != nil {
 		return err
 	}
 	if _, err := syncDooki(context.Background(), cert, dookiAuto); err != nil {

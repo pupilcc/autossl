@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import {
   Form,
   redirect,
@@ -139,6 +139,11 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       return { ok: true, message: text.dookiRemoved };
     }
 
+    const algorithm = String(formData.get("algorithm") ?? defaultKeyAlgorithm);
+    if ((intent === "create" || intent === "rekey") && !keyAlgorithms.some(option => option.value === algorithm)) {
+      return { ok: false, message: text.invalidAlgorithm };
+    }
+
     if (intent === "create") {
       const domain = String(formData.get("domain") ?? "")
         .trim()
@@ -147,10 +152,6 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       const validDomain = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain);
       if (!validDomain) return { ok: false, message: text.invalidDomain };
 
-      const algorithm = formData.get("algorithm") ?? defaultKeyAlgorithm;
-      if (typeof algorithm !== "string" || !keyAlgorithms.some(option => option.value === algorithm)) {
-        return { ok: false, message: text.invalidAlgorithm };
-      }
       await createCertificate(session.token, domain, algorithm);
       return { ok: true, message: text.created(domain) };
     }
@@ -173,7 +174,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
         return { ok: true, message: enabled === "true" ? text.dookiEnabled : text.dookiDisabled };
       }
       if (intent === "rekey") {
-        await rekeyCertificate(session.token, code);
+        await rekeyCertificate(session.token, code, algorithm);
         return { ok: true, message: text.rekeyed };
       }
       await deleteCertificate(session.token, code);
@@ -200,6 +201,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     }
     if (error instanceof BackendError && error.code === "certificate_busy") {
       return { ok: false, message: text.busy };
+    }
+    if (error instanceof BackendError && error.code === "key_family_conflict") {
+      return { ok: false, message: text.keyFamilyConflict };
     }
     if (error instanceof BackendError && error.code === "acme_incorrect_txt_record") {
       return { ok: false, message: text.incorrectTxtRecord };
@@ -230,6 +234,22 @@ function useActionToast(fetcher: ActionFetcher, onSuccess?: () => void) {
       toast.error(fetcher.data.message);
     }
   }, [fetcher.data, fetcher.state, onSuccess]);
+}
+
+function KeyAlgorithmSelect({ className, ...props }: ComponentProps<"select">) {
+  return (
+    <div className={cn("relative", className)}>
+      <select
+        name="algorithm"
+        defaultValue={defaultKeyAlgorithm}
+        className={cn(inputStyles, "cursor-pointer appearance-none pr-10")}
+        {...props}
+      >
+        {keyAlgorithms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
+    </div>
+  );
 }
 
 function AddCertificateForm({ locale, empty, onIssued }: {
@@ -317,18 +337,7 @@ function AddCertificateForm({ locale, empty, onIssued }: {
             {text.domainHint}
           </p>
           <Label htmlFor="algorithm" className="mt-2 md:col-start-2 md:row-start-1 md:mt-0">{text.keyAlgorithm}</Label>
-          <div className="relative md:col-start-2 md:row-start-2">
-            <select
-              id="algorithm"
-              name="algorithm"
-              defaultValue={defaultKeyAlgorithm}
-              disabled={submitting}
-              className={cn(inputStyles, "cursor-pointer appearance-none pr-10")}
-            >
-              {keyAlgorithms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
-          </div>
+          <KeyAlgorithmSelect id="algorithm" disabled={submitting} className="md:col-start-2 md:row-start-2" />
           <Button
             type="submit"
             className="mt-3 min-w-36 md:col-start-3 md:row-start-2 md:mt-0"
@@ -712,6 +721,7 @@ function UploadDooki({ certificate, locale, primary, disabled }: {
 function ReplaceKey({ code, domain, locale }: { code: string; domain: string; locale: Locale }) {
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
+  const algorithmRef = useRef<HTMLSelectElement>(null);
   useActionToast(fetcher);
   const submitting = fetcher.formData?.get("code") === code;
 
@@ -736,9 +746,20 @@ function ReplaceKey({ code, domain, locale }: { code: string; domain: string; lo
           <AlertDialogTitle>{text.rekeyTitle(domain)}</AlertDialogTitle>
           <AlertDialogDescription>{text.rekeyDescription}</AlertDialogDescription>
         </AlertDialogHeader>
+        <div className="space-y-2">
+          <Label className="block" htmlFor="rekey-algorithm">{text.keyAlgorithm}</Label>
+          <KeyAlgorithmSelect id="rekey-algorithm" ref={algorithmRef} disabled={submitting} />
+        </div>
         <AlertDialogFooter>
           <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
-          <AlertDialogAction onClick={() => fetcher.submit({ intent: "rekey", code }, { method: "post" })}>
+          <AlertDialogAction
+            disabled={submitting}
+            onClick={() => {
+              if (algorithmRef.current) {
+                fetcher.submit({ intent: "rekey", code, algorithm: algorithmRef.current.value }, { method: "post" });
+              }
+            }}
+          >
             {text.rekeyConfirm}
           </AlertDialogAction>
         </AlertDialogFooter>

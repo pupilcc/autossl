@@ -150,7 +150,7 @@ If this occurs, disable Universal SSL under **SSL/TLS -> Edge Certificates** for
 
 ## Certificate distribution
 
-Choose **Replace key** on a certificate to generate a fresh P-384 private key and reissue it for the same DNS names using the current ACME and DNS settings. After validation, the existing download URLs serve the new certificate and key.
+In the certificate details, choose **Replace key** and select ECDSA P-384 (default), ECDSA P-256, or RSA with a 2048-, 3072-, or 4096-bit key. When you confirm, AutoSSL generates a fresh private key and reissues the certificate for the same DNS names using the current ACME and DNS settings. After validation, the existing download URLs serve the new certificate and key.
 
 The console provides separate `.crt` and `.key` URLs for every certificate. Each download code can be rotated independently, and rotation immediately invalidates the corresponding old URL. Private-key responses include `Cache-Control: no-store`; still treat private-key URLs as secrets and expose AutoSSL only over HTTPS.
 

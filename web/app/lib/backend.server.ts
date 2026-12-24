@@ -76,8 +76,16 @@ export function createCertificate(token: string, domain: string, algorithm: stri
   );
 }
 
-export function rekeyCertificate(token: string, code: string) {
-  return backendRequest<void>(`/${encodeURIComponent(code)}/rekey`, { method: "POST" }, token);
+export function rekeyCertificate(token: string, code: string, algorithm: string) {
+  return backendRequest<void>(
+    `/${encodeURIComponent(code)}/rekey`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ algorithm }),
+    },
+    token,
+  );
 }
 
 export function getDookiSettings(token: string) {

@@ -12,14 +12,23 @@ import (
 	"net/http"
 )
 
-func Generate(c echo.Context) error {
+func bindCertCommand(c echo.Context) (model.CertCommand, error) {
 	var certCommand model.CertCommand
 	if err := c.Bind(&certCommand); err != nil {
-		return err
+		return certCommand, err
 	}
 	keyLength, err := acme.ParseKeyLength(certCommand.Algorithm)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return certCommand, echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	certCommand.Algorithm = keyLength
+	return certCommand, nil
+}
+
+func Generate(c echo.Context) error {
+	certCommand, err := bindCertCommand(c)
+	if err != nil {
+		return err
 	}
 
 	// Find the certificate by domain
@@ -30,7 +39,7 @@ func Generate(c echo.Context) error {
 	}
 
 	// Create ssl
-	err = service.CreateCert(certCommand.Domain, keyLength)
+	err = service.CreateCert(certCommand.Domain, certCommand.Algorithm)
 	if err != nil {
 		return certificateIssueError(c, err)
 	}
@@ -39,7 +48,14 @@ func Generate(c echo.Context) error {
 }
 
 func RekeyCert(c echo.Context) error {
-	if err := service.RekeyCert(c.Param("code")); err != nil {
+	certCommand, err := bindCertCommand(c)
+	if err != nil {
+		return err
+	}
+	if err := service.RekeyCert(c.Param("code"), certCommand.Algorithm); err != nil {
+		if errors.Is(err, acme.ErrKeyFamilyConflict) {
+			return c.JSON(http.StatusConflict, echo.Map{"code": "key_family_conflict", "message": acme.ErrKeyFamilyConflict.Error()})
+		}
 		if errors.Is(err, service.ErrDookiRekey) {
 			return c.JSON(http.StatusBadGateway, echo.Map{"code": "dooki_rekey_sync_failed", "message": service.ErrDookiRekey.Error()})
 		}

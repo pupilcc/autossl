@@ -3,7 +3,7 @@ package acme
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -11,10 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.uber.org/zap"
 )
+
+var ErrKeyFamilyConflict = errors.New("another certificate for this domain already uses the selected key family")
 
 func domainDir(name, code string) string {
 	base := filepath.Join(usr.HomeDir, ".acme.sh", name)
@@ -46,7 +49,7 @@ func File(name, code, ext string) string {
 	return filepath.Join(CertPath, code+ext)
 }
 
-func Rekey(name, code string, old *x509.Certificate) error {
+func Rekey(name, code, keyLength string, old *x509.Certificate) error {
 	renewalLock.RLock()
 	defer renewalLock.RUnlock()
 
@@ -60,6 +63,19 @@ func Rekey(name, code string, old *x509.Certificate) error {
 	}
 	domains[0], domains[i] = domains[i], domains[0]
 	domains[0] = name
+	active := domainDir(name, code)
+	dir := name
+	if strings.HasPrefix(keyLength, "ec-") {
+		dir += "_ecc"
+	}
+	target := filepath.Join(filepath.Dir(active), dir)
+	if target != active {
+		if _, err := os.Lstat(target); err == nil {
+			return ErrKeyFamilyConflict
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
 	parent, err := filepath.Abs(filepath.Join(CertPath, code))
 	if err != nil {
 		return err
@@ -78,13 +94,12 @@ func Rekey(name, code string, old *x509.Certificate) error {
 		}
 	}()
 
-	// A fresh cert-home forces a new private key even when the old key is already P-384.
-	if err := issue(name, domains, DefaultKeyLength, version); err != nil {
+	if err := issue(name, domains, keyLength, version); err != nil {
 		return err
 	}
-	state := filepath.Join(version, name+"_ecc")
+	state := filepath.Join(version, dir)
 	prefix := filepath.Join(state, code)
-	if err := install(name, prefix, DefaultKeyLength, version); err != nil {
+	if err := install(name, prefix, keyLength, version); err != nil {
 		return err
 	}
 	pair, err := tls.LoadX509KeyPair(prefix+".crt", prefix+".key")
@@ -95,32 +110,15 @@ func Rekey(name, code string, old *x509.Certificate) error {
 	if err != nil {
 		return err
 	}
-	key, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-	if !ok || key.Curve != elliptic.P384() || bytes.Equal(old.RawSubjectPublicKeyInfo, leaf.RawSubjectPublicKeyInfo) {
-		return errors.New("the reissued certificate must have a new ECDSA P-384 key")
+	if !matchesKeyLength(leaf, keyLength) || bytes.Equal(old.RawSubjectPublicKeyInfo, leaf.RawSubjectPublicKeyInfo) {
+		return errors.New("the reissued certificate must have a new key of the selected algorithm and size")
 	}
 	if !sameDNSNames(old.DNSNames, leaf.DNSNames) {
 		return errors.New("the reissued certificate has different DNS names")
 	}
 
-	active := domainDir(name, code)
-	stage, err := os.MkdirTemp(filepath.Dir(active), ".rekey-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	link := filepath.Join(stage, "next")
-	if err := os.Symlink(state, link); err != nil {
-		return err
-	}
 	previous, _ := os.Readlink(active)
-	// Downloads and cron follow the same registration. A legacy registration is a
-	// non-empty directory, while subsequent rotations only replace a symlink.
-	err = os.Rename(link, active)
-	if info, statErr := os.Lstat(active); err != nil && statErr == nil && info.IsDir() {
-		err = replaceLegacyDir(link, active)
-	}
-	if err != nil {
+	if err := activateRekey(active, target, state); err != nil {
 		return fmt.Errorf("activate reissued certificate: %w", err)
 	}
 	published = true
@@ -135,6 +133,46 @@ func Rekey(name, code string, old *x509.Certificate) error {
 		}
 	}
 	return nil
+}
+
+func matchesKeyLength(cert *x509.Certificate, keyLength string) bool {
+	switch key := cert.PublicKey.(type) {
+	case *ecdsa.PublicKey:
+		return keyLength == "ec-"+strconv.Itoa(key.Curve.Params().BitSize)
+	case *rsa.PublicKey:
+		return keyLength == strconv.Itoa(key.N.BitLen())
+	default:
+		return false
+	}
+}
+
+func activateRekey(active, target, state string) error {
+	stage, err := os.MkdirTemp(filepath.Dir(active), ".rekey-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if active != target {
+		if err := os.Symlink(state, target); err != nil {
+			if os.IsExist(err) {
+				return ErrKeyFamilyConflict
+			}
+			return err
+		}
+		if err := os.Rename(active, filepath.Join(stage, "old")); err != nil && !os.IsNotExist(err) {
+			return errors.Join(err, os.Remove(target))
+		}
+		return nil
+	}
+	link := filepath.Join(stage, "next")
+	if err := os.Symlink(state, link); err != nil {
+		return err
+	}
+	err = os.Rename(link, active)
+	if info, statErr := os.Lstat(active); err != nil && statErr == nil && info.IsDir() {
+		return replaceLegacyDir(link, active)
+	}
+	return err
 }
 
 func sameDNSNames(a, b []string) bool {
