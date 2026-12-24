@@ -157,7 +157,7 @@ The console provides separate `.crt` and `.key` URLs for every certificate. Each
 ### Upload to Dooki CDN
 
 1. In the Dooki console, create a personal access token under **API Tokens**. Grant only `ssl:write` for the zones you want to sync.
-2. On the **Certificate management** page in AutoSSL, open **Cloud sync**. Under **Dooki CDN**, enter the token without the `Bearer` prefix and choose **Save token**. All domains share this token. If you previously used an environment variable, enter the token here again.
+2. Select **Cloud sync** in the AutoSSL sidebar. On mobile, open **Menu** first. Under **Dooki CDN**, enter the token without the `Bearer` prefix and choose **Save token**. All domains share this token. If you previously used an environment variable, enter the token here again.
 3. Select a certificate under **Domain certificate** and choose **Upload to Dooki**. Check the domain and key algorithm and confirm **Upload now**. Saving a token does not trigger an upload. A one-time upload leaves auto-sync unchanged.
 
 To sync automatically, select a certificate in the same panel, turn on **Auto-sync** and confirm **Upload and enable sync**. Auto-sync is off by default for new domains and starts only after a successful first upload. Turning it off keeps the certificate in Dooki.

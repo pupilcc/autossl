@@ -9,7 +9,6 @@ import {
   KeyRound,
   LoaderCircle,
   LockKeyhole,
-  LogOut,
   Plus,
   RefreshCw,
   Search,
@@ -20,7 +19,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import {
-  Form,
+  Link,
+  matchPath,
   redirect,
   useFetcher,
   useLoaderData,
@@ -31,7 +31,7 @@ import {
 } from "react-router";
 import { toast } from "sonner";
 
-import { LanguageSwitcher } from "@/components/language-switcher";
+import { ConsoleSidebar } from "@/components/console-sidebar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,9 +68,10 @@ import {
   requireSession,
 } from "@/lib/session.server";
 
-export const meta: MetaFunction<typeof loader> = ({ data }) => [
-  { title: messages[data?.locale ?? "en"].certificates.metaTitle },
-];
+export const meta: MetaFunction<typeof loader> = ({ data }) => {
+  const text = messages[data?.locale ?? "en"].certificates;
+  return [{ title: data?.cloudSync ? `${text.cloudSync} · AutoSSL` : text.metaTitle }];
+};
 
 export type ActionResult = { ok: boolean; message: string };
 type ActionFetcher = ReturnType<typeof useFetcher<ActionResult>>;
@@ -89,10 +90,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const locale = getLocale(request);
   const text = messages[locale].certificates;
   const session = requireSession(request);
+  const cloudSync = !!matchPath("/cloud-sync", new URL(request.url).pathname);
   try {
     const [list, dooki] = await Promise.all([
       listCertificates(session.token),
-      getDookiSettings(session.token),
+      cloudSync ? getDookiSettings(session.token) : null,
     ]);
     list.sort((a, b) => domainCollator.compare(a.domain, b.domain));
     const certificates = list.map((cert, index) => {
@@ -100,7 +102,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       const label = duplicate && cert.dnsNames?.length ? cert.dnsNames.join(", ") : cert.domain;
       return { ...cert, label };
     });
-    return { certificates, dookiConfigured: dooki.configured, locale };
+    return { certificates, cloudSync, dookiConfigured: dooki?.configured, locale };
   } catch (error) {
     if (error instanceof BackendError && error.status === 401) {
       return redirect("/login", {
@@ -260,25 +262,22 @@ function CertificateActions({ locale, empty, onIssued }: {
   const fetcher = useFetcher<ActionResult>();
   const domainRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [panel, setPanel] = useState<"issue" | "sync" | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const submitting = fetcher.state !== "idle";
-  const issueOpen = empty || panel === "issue" || submitting;
-  const syncOpen = panel === "sync";
+  const issueOpen = empty || expanded || submitting;
 
   useActionToast(fetcher, () => {
     if (domainRef.current) {
       onIssued(domainRef.current.value.trim().toLowerCase());
       domainRef.current.form?.reset();
     }
-    if (!syncOpen) {
-      setPanel(null);
-      triggerRef.current?.focus();
-    }
+    setExpanded(false);
+    triggerRef.current?.focus();
   });
 
   useEffect(() => {
-    if (panel === "issue") domainRef.current?.focus();
-  }, [panel]);
+    if (expanded) domainRef.current?.focus();
+  }, [expanded]);
 
   return (
     <>
@@ -287,34 +286,20 @@ function CertificateActions({ locale, empty, onIssued }: {
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{text.resources}</h1>
           <p className="mt-1 hidden text-sm text-slate-600 sm:block">{text.description}</p>
         </div>
-        <div className="flex gap-2 max-sm:w-full max-sm:*:grow max-sm:*:px-2">
+        {!empty && (
           <Button
-            variant="outline"
-            className="aria-expanded:border-blue-200 aria-expanded:bg-blue-50 aria-expanded:text-blue-800"
-            aria-expanded={syncOpen}
-            aria-controls={syncOpen ? "cloud-sync" : undefined}
+            ref={triggerRef}
+            variant={issueOpen ? "outline" : "default"}
+            aria-expanded={issueOpen}
+            aria-controls="issue-panel"
             disabled={submitting}
-            onClick={() => setPanel(syncOpen ? null : "sync")}
+            onClick={() => setExpanded(!expanded)}
           >
-            {syncOpen ? <X aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}
-            {text.cloudSync}
+            {issueOpen ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
+            {issueOpen ? text.cancel : text.issueTitle}
           </Button>
-          {!empty && (
-            <Button
-              ref={triggerRef}
-              variant={issueOpen ? "outline" : "default"}
-              aria-expanded={issueOpen}
-              aria-controls="issue-panel"
-              disabled={submitting}
-              onClick={() => setPanel(issueOpen ? null : "issue")}
-            >
-              {issueOpen ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
-              {issueOpen ? text.cancel : text.issueTitle}
-            </Button>
-          )}
-        </div>
+        )}
       </div>
-      <CloudSyncPanel open={syncOpen} />
       <section id="issue-panel" hidden={!issueOpen} className="rounded-2xl border border-slate-200 bg-card p-4 shadow-card sm:p-6" aria-labelledby="issue-title">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <h2 id="issue-title" className="text-title-3-semibold">{text.issueTitle}</h2>
@@ -534,15 +519,13 @@ function DeleteCertificate({
   );
 }
 
-function CloudSyncPanel({ open }: { open: boolean }) {
+function CloudSyncPanel() {
   const { dookiConfigured, locale } = useLoaderData<typeof loader>();
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
   const [editing, setEditing] = useState(false);
   const submitting = fetcher.state !== "idle";
   useActionToast(fetcher, () => setEditing(false));
-
-  if (!open) return null;
 
   return (
     <section id="cloud-sync" aria-labelledby="dooki-title" className="space-y-4 rounded-2xl border border-slate-200 bg-card p-4 shadow-card sm:p-6">
@@ -597,7 +580,7 @@ function CloudSyncPanel({ open }: { open: boolean }) {
               autoComplete="new-password"
               placeholder="dkn_live_…"
               aria-describedby="dooki-token-hint"
-              autoFocus
+              autoFocus={editing}
               required
               maxLength={4096}
               disabled={submitting}
@@ -633,7 +616,16 @@ function DookiCertificates({ fetcher }: { fetcher: ActionFetcher }) {
   const label = (cert: typeof certificates[number]) => cert.algorithm ? `${cert.label} (${cert.algorithm})` : cert.label;
   const target = selected && label(selected);
 
-  if (!certificates.length) return <p className="text-sm text-slate-600">{text.dookiEmpty}</p>;
+  if (!certificates.length) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-600">{text.dookiEmpty}</p>
+        <Button asChild variant="outline">
+          <Link to="/">{text.resources}<ChevronRight aria-hidden="true" /></Link>
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-2">
@@ -646,7 +638,6 @@ function DookiCertificates({ fetcher }: { fetcher: ActionFetcher }) {
             value={selected?.code ?? ""}
             onChange={(event) => setCode(event.target.value)}
             disabled={submitting}
-            autoFocus
           >
             <option value="" disabled>{text.dookiChoose}</option>
             {certificates.map((cert) => <option key={cert.code} value={cert.code}>{label(cert)}</option>)}
@@ -797,17 +788,17 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
   return (
     <article aria-labelledby="certificate-domain" className="overflow-hidden rounded-2xl border border-slate-200 bg-card shadow-card">
       <div className="relative flex min-h-32 flex-col justify-center gap-3 overflow-hidden bg-linear-to-r from-[#112958] from-40% to-[#124b99] px-5 py-6 text-white sm:min-h-44 sm:px-8">
-        <img src="/certificate.svg" alt="" className="pointer-events-none absolute top-1/2 right-0 h-full max-h-44 w-auto max-w-none -translate-y-1/2 max-lg:opacity-25" />
+        <img src="/certificate.svg" alt="" className="pointer-events-none absolute top-1/2 right-0 h-full max-h-44 w-auto max-w-none -translate-y-1/2 max-xl:opacity-25" />
         <h2
           id="certificate-domain"
           className={cn(
-            "relative font-semibold tracking-tight wrap-anywhere lg:pr-44",
+            "relative font-semibold tracking-tight wrap-anywhere xl:pr-44",
             domain.length > 32 ? "text-lg sm:text-xl" : "text-2xl sm:text-3xl",
           )}
         >
           {domain}
         </h2>
-        <div className="relative flex flex-wrap items-center gap-3 text-caption-1-medium text-blue-100 lg:pr-44">
+        <div className="relative flex flex-wrap items-center gap-3 text-caption-1-medium text-blue-100 xl:pr-44">
           <span className="flex items-center gap-1.5">
             <KeyRound className="size-4" aria-hidden="true" />
             {algorithm || text.unknownAlgorithm}
@@ -838,7 +829,7 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
   );
 }
 
-export default function CertificatesPage() {
+function CertificateManager() {
   const { certificates, locale } = useLoaderData<typeof loader>();
   const text = messages[locale].certificates;
   const [query, setQuery] = useState("");
@@ -862,105 +853,101 @@ export default function CertificatesPage() {
   }, [selected?.code, search]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-950">
-      <header className="border-b border-slate-200 bg-card">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2.5 text-title-3-semibold max-[360px]:gap-1.5 max-[360px]:text-base">
-            <span className="grid size-9 place-items-center rounded-2lg bg-[#112958] text-sky-200">
-              <ShieldCheck aria-hidden="true" className="size-6" />
-            </span>
-            AutoSSL
-          </div>
-          <div className="flex items-center sm:gap-2">
-            <span className="mr-2 hidden items-center gap-2 border-r border-slate-200 pr-5 text-caption-1-medium text-slate-600 md:flex">
-              <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
-              {text.apiOnline}
-            </span>
-            <LanguageSwitcher locale={locale} />
-            <Form method="post">
-              <input type="hidden" name="intent" value="logout" />
-              <Button type="submit" variant="ghost" size="sm" className="max-sm:px-2" aria-label={text.logout}>
-                <LogOut aria-hidden="true" />
-                <span className="hidden sm:inline">{text.logout}</span>
-                <span className="max-[375px]:hidden sm:hidden">{text.logoutShort}</span>
-              </Button>
-            </Form>
-          </div>
+    <>
+      <CertificateActions
+        locale={locale}
+        empty={!certificates.length}
+        onIssued={(domain) => selectCertificate(certificates.find((cert) => cert.domain === domain)?.code ?? "")}
+      />
+      {certificates.length === 0 ? (
+        <div className="px-4 py-12 text-center">
+          <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500" />
+          <h2 className="mt-3 font-medium">{text.empty}</h2>
+          <p className="mt-1 text-sm text-slate-600">{text.emptyHint}</p>
         </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-8 lg:px-8">
-        <CertificateActions
-          locale={locale}
-          empty={!certificates.length}
-          onIssued={(domain) => selectCertificate(certificates.find((cert) => cert.domain === domain)?.code ?? "")}
-        />
-        {certificates.length === 0 ? (
-          <div className="px-4 py-12 text-center">
-            <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500" />
-            <h2 className="mt-3 font-medium">{text.empty}</h2>
-            <p className="mt-1 text-sm text-slate-600">{text.emptyHint}</p>
-          </div>
-        ) : (
-          <div className="grid items-start gap-4 md:grid-cols-[minmax(15rem,31%)_minmax(0,1fr)] lg:gap-6">
-            <section aria-labelledby="certificate-list-title" className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-card shadow-card">
-              <div className="space-y-3 p-3 md:p-4 lg:p-5">
-                <div className="flex items-center gap-2">
-                  <h2 id="certificate-list-title" className="font-semibold">{text.listTitle}</h2>
-                  <Badge aria-live="polite" className="min-w-6">
-                    {search ? `${matches.length} / ${certificates.length}` : certificates.length}
-                  </Badge>
-                </div>
-                <div className="relative">
-                  <Search aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-slate-500" />
-                  <Input
-                    type="search"
-                    aria-label={text.search}
-                    placeholder={text.search}
-                    autoComplete="off"
-                    className="border-slate-200 bg-slate-50 pl-10 shadow-none"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                </div>
+      ) : (
+        <div className="grid items-start gap-4 md:grid-cols-[minmax(15rem,31%)_minmax(0,1fr)] lg:gap-6">
+          <section aria-labelledby="certificate-list-title" className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-card shadow-card">
+            <div className="space-y-3 p-3 md:p-4 lg:p-5">
+              <div className="flex items-center gap-2">
+                <h2 id="certificate-list-title" className="font-semibold">{text.listTitle}</h2>
+                <Badge aria-live="polite" className="min-w-6">
+                  {search ? `${matches.length} / ${certificates.length}` : certificates.length}
+                </Badge>
               </div>
-              <div role="radiogroup" aria-labelledby="certificate-list-title" className="max-h-40 space-y-1 overflow-y-auto overscroll-contain border-t border-slate-100 p-2 empty:hidden md:max-h-[max(22rem,calc(100dvh-23rem))]">
-                {matches.map((cert) => (
-                  <label
-                    key={cert.code}
-                    ref={cert.code === selected.code ? selectedRow : undefined}
-                    className="relative block scroll-my-2 cursor-pointer"
-                  >
-                    <input
-                      type="radio"
-                      name="certificate"
-                      className="peer sr-only"
-                      checked={cert.code === selected.code}
-                      onChange={() => setSelectedCode(cert.code)}
-                    />
-                    <span className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 md:min-h-16 text-slate-700 transition-colors hover:bg-slate-50 peer-checked:bg-blue-50 peer-checked:text-blue-800 peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
-                      <Globe aria-hidden="true" className="size-5 shrink-0" />
-                      <span className="min-w-0 flex-1 max-md:flex max-md:items-center max-md:justify-between max-md:gap-2">
-                        <span className="line-clamp-2 text-sm font-medium wrap-anywhere" title={cert.label}>{cert.label}</span>
-                        <span className="block shrink-0 text-xs text-slate-600 md:mt-1">{cert.algorithm || text.unknownAlgorithm}</span>
-                      </span>
-                      {cert.code === selected.code && <ChevronRight aria-hidden="true" className="size-4 shrink-0" />}
-                    </span>
-                  </label>
-                ))}
+              <div className="relative">
+                <Search aria-hidden="true" className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-slate-500" />
+                <Input
+                  type="search"
+                  aria-label={text.search}
+                  placeholder={text.search}
+                  autoComplete="off"
+                  className="border-slate-200 bg-slate-50 pl-10 shadow-none"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
               </div>
-            </section>
-            <div hidden={!matches.length}>
-              <CertificateDetails certificate={selected} locale={locale} />
             </div>
-            {!matches.length && (
-              <div className="px-4 py-12 text-center">
-                <SearchX aria-hidden="true" className="mx-auto size-9 text-slate-500" />
-                <h2 className="mt-3 font-medium">{text.noMatches}</h2>
-                <Button className="mt-3" variant="outline" onClick={() => setQuery("")}>{text.clearSearch}</Button>
-              </div>
-            )}
+            <div role="radiogroup" aria-labelledby="certificate-list-title" className="max-h-40 space-y-1 overflow-y-auto overscroll-contain border-t border-slate-100 p-2 empty:hidden md:max-h-[max(22rem,calc(100dvh-23rem))]">
+              {matches.map((cert) => (
+                <label
+                  key={cert.code}
+                  ref={cert.code === selected.code ? selectedRow : undefined}
+                  className="relative block scroll-my-2 cursor-pointer"
+                >
+                  <input
+                    type="radio"
+                    name="certificate"
+                    className="peer sr-only"
+                    checked={cert.code === selected.code}
+                    onChange={() => setSelectedCode(cert.code)}
+                  />
+                  <span className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 md:min-h-16 text-slate-700 transition-colors hover:bg-slate-50 peer-checked:bg-blue-50 peer-checked:text-blue-800 peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+                    <Globe aria-hidden="true" className="size-5 shrink-0" />
+                    <span className="min-w-0 flex-1 max-md:flex max-md:items-center max-md:justify-between max-md:gap-2">
+                      <span className="line-clamp-2 text-sm font-medium wrap-anywhere" title={cert.label}>{cert.label}</span>
+                      <span className="block shrink-0 text-xs text-slate-600 md:mt-1">{cert.algorithm || text.unknownAlgorithm}</span>
+                    </span>
+                    {cert.code === selected.code && <ChevronRight aria-hidden="true" className="size-4 shrink-0" />}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </section>
+          <div hidden={!matches.length}>
+            <CertificateDetails certificate={selected} locale={locale} />
           </div>
+          {!matches.length && (
+            <div className="px-4 py-12 text-center">
+              <SearchX aria-hidden="true" className="mx-auto size-9 text-slate-500" />
+              <h2 className="mt-3 font-medium">{text.noMatches}</h2>
+              <Button className="mt-3" variant="outline" onClick={() => setQuery("")}>{text.clearSearch}</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function CertificatesPage() {
+  const { cloudSync, locale } = useLoaderData<typeof loader>();
+  const text = messages[locale].certificates;
+
+  return (
+    <div className="min-h-dvh bg-slate-50 text-slate-950 lg:flex">
+      <ConsoleSidebar locale={locale} />
+      <main className="mx-auto min-w-0 max-w-7xl flex-1 space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-8 xl:px-8">
+        {cloudSync ? (
+          <>
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{text.cloudSync}</h1>
+              <p className="mt-1 text-sm text-slate-600">{text.cloudSyncDescription}</p>
+            </div>
+            <CloudSyncPanel />
+          </>
+        ) : (
+          <CertificateManager />
         )}
       </main>
     </div>

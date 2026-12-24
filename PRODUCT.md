@@ -30,7 +30,7 @@ Administrators sign in, inspect the certificate list, issue a certificate for a 
 
 - Browser requests for administrative operations terminate at the web server; the web server calls the Go API.
 - Certificate and private-key downloads terminate at the web server and use independently rotatable random URLs.
-- The console has a login page and one certificate-management page.
+- After login, the console sidebar links to Certificate management (`/`) and Cloud sync (`/cloud-sync`). On smaller screens, the same links appear under Menu.
 - Certificate URLs are displayed for copying. The console does not provide download buttons.
 - The Go service and Node web service ship in the same container.
 
