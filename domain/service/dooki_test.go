@@ -3,6 +3,7 @@ package service
 import (
 	"autossl/domain/model"
 	"autossl/infrastructure/acme"
+	"autossl/infrastructure/dooki"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -26,7 +27,17 @@ func (roundTrip dookiTransport) RoundTrip(req *http.Request) (*http.Response, er
 }
 
 func TestDookiSync(t *testing.T) {
-	t.Setenv("DOOKI_API_TOKEN", "test-token")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+	if err := dooki.SaveToken("test-token"); err != nil {
+		t.Fatal(err)
+	}
 	dir, transport := acme.CertPath, http.DefaultTransport
 	t.Cleanup(func() { acme.CertPath, http.DefaultTransport = dir, transport })
 	acme.CertPath = t.TempDir()
@@ -107,6 +118,18 @@ func TestDookiSync(t *testing.T) {
 	}
 	chain = issue(2)
 	body = `{"ok":true,"changed":true}`
+	if err := dooki.RemoveToken(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncDooki(ctx, cert, dookiAuto); err != nil || calls != 1 {
+		t.Fatal("missing token must pause automatic sync")
+	}
+	if _, err := syncDooki(ctx, cert, dookiManual); err != dooki.ErrToken || calls != 1 {
+		t.Fatal("missing token must block manual upload")
+	}
+	if err := dooki.SaveToken("test-token"); err != nil {
+		t.Fatal(err)
+	}
 	if changed, err := syncDooki(ctx, cert, dookiAuto); err != nil || !changed || calls != 2 {
 		t.Fatalf("renewal sync failed: %v", err)
 	}

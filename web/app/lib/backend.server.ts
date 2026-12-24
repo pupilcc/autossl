@@ -80,6 +80,27 @@ export function rekeyCertificate(token: string, code: string) {
   return backendRequest<void>(`/${encodeURIComponent(code)}/rekey`, { method: "POST" }, token);
 }
 
+export function getDookiSettings(token: string) {
+  return backendRequest<{ configured: boolean }>("/dooki/settings", {}, token);
+}
+
+export function saveDookiToken(token: string, dookiToken: string) {
+  return backendRequest<void>(
+    "/dooki/settings",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: dookiToken }),
+      redirect: "error",
+    },
+    token,
+  );
+}
+
+export function removeDookiToken(token: string) {
+  return backendRequest<void>("/dooki/settings", { method: "DELETE" }, token);
+}
+
 export function uploadDooki(token: string, code: string) {
   return backendRequest<{ changed: boolean }>(
     `/${encodeURIComponent(code)}/dooki`,

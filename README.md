@@ -118,7 +118,6 @@ Configure the HTTPS reverse proxy so `ssl.example.com` reaches the web console o
 | `ADMIN_PASSWORD` | Console password and JWT signing secret; use a long random value. |
 | `DOWNLOAD_AUTH_ENABLED` | Only `true` enables download authentication; unset or any other value preserves unauthenticated downloads. |
 | `DOWNLOAD_AUTH_TOKEN` | Download authentication token; required when download authentication is enabled. |
-| `DOOKI_API_TOKEN` | Optional Dooki CDN personal access token with `ssl:write` for the target zones. Leaving it unset hides the upload action and pauses automatic sync. |
 | `ACME_CA` | acme.sh CA name, such as `letsencrypt`. |
 | `ACME_EMAIL` | ACME account email. |
 | `ACME_DNS` | acme.sh DNS hook; use `dns_cf` for the Cloudflare validation zone. |
@@ -158,8 +157,10 @@ The console provides separate `.crt` and `.key` URLs for every certificate. Each
 ### Upload to Dooki CDN
 
 1. In the Dooki console, create a personal access token under **API Tokens**. Grant only `ssl:write` for the zones you want to sync.
-2. Set the shared `DOOKI_API_TOKEN` on the AutoSSL server. Use the token value without the `Bearer` prefix. Auto-sync is off by default for new domains.
-3. In the certificate list, turn on **Dooki auto-sync** under the target domain and confirm **Upload and enable sync**. The setting takes effect after a successful first upload. Other domains keep their own settings.
+2. Open **Dooki settings** at the top of the AutoSSL console, enter the token without the `Bearer` prefix and choose **Save token**. All domains share this token. If you previously used an environment variable, enter the token here again.
+3. Select a managed domain under **Certificate domain** and choose **Upload to Dooki**. Check the domain and confirm **Upload now**. Saving a token does not trigger an upload. A one-time upload leaves auto-sync unchanged.
+
+To sync automatically, turn on **Auto-sync** under **Dooki CDN** in the certificate details and confirm **Upload and enable sync**. Auto-sync is off by default for new domains and starts only after a successful first upload. Turning it off keeps the certificate in Dooki.
 
 **The upload switches covered hosts to custom certificate mode and may replace an existing certificate.** Make sure the zone exists in Dooki and the certificate covers the intended hosts.
 
@@ -167,9 +168,9 @@ AutoSSL sends the base domain, full PEM chain and private key to Dooki’s Certi
 
 For domains with auto-sync enabled, AutoSSL uploads a replacement key and certificate immediately after reissuance. After the daily renewal job, it uploads only changed certificate chains for those domains. If sync fails, AutoSSL keeps the new local certificate and retries on the next renewal run.
 
-Choose **Upload to Dooki** for a one-time upload that leaves the switch unchanged. Turning off auto-sync for a domain stops future automatic uploads and keeps the existing certificate in Dooki.
+You can replace or remove the token in **Dooki settings**. Removing it pauses all uploads. Saving a new token restores the existing per-domain auto-sync settings. The console displays only the configuration status and never returns the stored token.
 
-Persist `/root/data` to keep the sync record at `/root/data/cert/<code>/dooki.sha256`. Deleting a certificate in AutoSSL removes its local sync record and leaves the certificate in Dooki intact.
+AutoSSL stores the token in plain text at `/root/data/dooki.token` (mode `0600`) and sync records at `/root/data/cert/<code>/dooki.sha256`. Persist `/root/data` and restrict access to the directory and its backups. Deleting a certificate in AutoSSL removes its local sync record and leaves the certificate in Dooki intact.
 
 ### Download authentication
 

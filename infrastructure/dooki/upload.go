@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -18,7 +17,7 @@ import (
 const webhook = "https://dashboard.dooki.cloud/api/v1/integrations/certimate/webhook"
 
 var (
-	ErrToken       = errors.New("check DOOKI_API_TOKEN, ssl:write and zone access")
+	ErrToken       = errors.New("check the Dooki token, ssl:write and zone access")
 	ErrRateLimited = errors.New("Dooki upload rate limit exceeded")
 	ErrRejected    = errors.New("check the certificate, private key and Dooki zone coverage")
 	retryAt        atomic.Int64
@@ -31,13 +30,12 @@ var client = &http.Client{
 	},
 }
 
-func Configured() bool {
-	return strings.TrimSpace(os.Getenv("DOOKI_API_TOKEN")) != ""
-}
-
 func Upload(ctx context.Context, domain string, chain, key []byte) (bool, error) {
-	token := strings.TrimSpace(os.Getenv("DOOKI_API_TOKEN"))
-	if token == "" {
+	token, err := os.ReadFile(tokenPath)
+	if err != nil && !os.IsNotExist(err) {
+		return false, ErrSettings
+	}
+	if len(token) == 0 {
 		return false, ErrToken
 	}
 	if time.Now().UnixMilli() < retryAt.Load() {
@@ -55,7 +53,7 @@ func Upload(ctx context.Context, domain string, chain, key []byte) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+string(token))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

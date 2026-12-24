@@ -48,6 +48,30 @@ func RekeyCert(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+func DookiSettings(c echo.Context) error {
+	return c.JSON(http.StatusOK, echo.Map{"configured": dooki.Configured()})
+}
+
+func SaveDookiToken(c echo.Context) error {
+	var settings struct {
+		Token string `json:"token"`
+	}
+	if err := c.Bind(&settings); err != nil {
+		return dookiError(c, dooki.ErrInvalidToken)
+	}
+	if err := dooki.SaveToken(settings.Token); err != nil {
+		return dookiError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
+func RemoveDookiToken(c echo.Context) error {
+	if err := dooki.RemoveToken(); err != nil {
+		return dookiError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 func UploadDooki(c echo.Context) error {
 	changed, err := service.UploadDooki(c.Request().Context(), c.Param("code"))
 	if err != nil {
@@ -75,6 +99,10 @@ func dookiError(c echo.Context, err error) error {
 		return certificateIssueError(c, err)
 	case ent.IsNotFound(err):
 		return echo.NewHTTPError(http.StatusNotFound, "certificate not found")
+	case errors.Is(err, dooki.ErrInvalidToken):
+		return c.JSON(http.StatusBadRequest, echo.Map{"code": "dooki_invalid_token", "message": err.Error()})
+	case errors.Is(err, dooki.ErrSettings):
+		return c.JSON(http.StatusInternalServerError, echo.Map{"code": "dooki_settings", "message": err.Error()})
 	case errors.Is(err, dooki.ErrToken):
 		return c.JSON(http.StatusBadGateway, echo.Map{"code": "dooki_token", "message": err.Error()})
 	case errors.Is(err, dooki.ErrRateLimited):

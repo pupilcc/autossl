@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Search,
   SearchX,
+  Settings,
   ShieldCheck,
   Trash2,
   X,
@@ -51,9 +52,12 @@ import {
   BackendError,
   createCertificate,
   deleteCertificate,
+  getDookiSettings,
   listCertificates,
   rekeyCertificate,
+  removeDookiToken,
   rotateDownloadCode,
+  saveDookiToken,
   setDookiAutoSync,
   uploadDooki,
   type Certificate,
@@ -86,7 +90,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const text = messages[locale].certificates;
   const session = requireSession(request);
   try {
-    return { certificates: await listCertificates(session.token), locale };
+    const [certificates, dooki] = await Promise.all([
+      listCertificates(session.token),
+      getDookiSettings(session.token),
+    ]);
+    return { certificates, dookiConfigured: dooki.configured, locale };
   } catch (error) {
     if (error instanceof BackendError && error.status === 401) {
       return redirect("/login", {
@@ -111,6 +119,19 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
   }
 
   try {
+    if (intent === "saveDookiToken") {
+      const token = formData.get("dookiToken");
+      if (typeof token !== "string" || !token.trim() || token.length > 4096) {
+        return { ok: false, message: text.dookiErrors.dooki_invalid_token };
+      }
+      await saveDookiToken(session.token, token);
+      return { ok: true, message: text.dookiSaved };
+    }
+    if (intent === "removeDookiToken") {
+      await removeDookiToken(session.token);
+      return { ok: true, message: text.dookiRemoved };
+    }
+
     if (intent === "create") {
       const domain = String(formData.get("domain") ?? "")
         .trim()
@@ -481,6 +502,111 @@ function DeleteCertificate({
   );
 }
 
+function DookiSettings({ selected, onSelect }: {
+  selected?: Certificate;
+  onSelect: (domain: string) => void;
+}) {
+  const { certificates, dookiConfigured, locale } = useLoaderData<typeof loader>();
+  const text = messages[locale].certificates;
+  const fetcher = useFetcher<ActionResult>();
+  const [editing, setEditing] = useState(false);
+  const submitting = fetcher.state !== "idle";
+  useActionToast(fetcher, () => setEditing(false));
+
+  return (
+    <section id="dooki-settings" aria-labelledby="dooki-title" className="space-y-4 rounded-2xl border border-slate-200 bg-card p-4 shadow-card sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex items-center gap-3">
+          <h2 id="dooki-title" className="text-title-3-semibold">Dooki CDN</h2>
+          <Badge variant={dookiConfigured ? "default" : "secondary"}>
+            {dookiConfigured ? text.dookiConfigured : text.unavailable}
+          </Badge>
+        </div>
+        {dookiConfigured && !editing && (
+          <div className="flex flex-wrap items-center gap-1 max-sm:*:px-1.5 max-sm:*:text-xs">
+            <Button variant="ghost" size="sm" disabled={submitting} onClick={() => setEditing(true)}>
+              <KeyRound aria-hidden="true" />
+              {text.dookiReplace}
+            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/8" disabled={submitting}>
+                  <Trash2 aria-hidden="true" />
+                  {text.dookiRemove}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{text.dookiRemoveTitle}</AlertDialogTitle>
+                  <AlertDialogDescription>{text.dookiRemoveDescription}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => fetcher.submit({ intent: "removeDookiToken" }, { method: "post" })}>
+                    {text.dookiRemove}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+        )}
+      </div>
+      {!dookiConfigured || editing ? (
+        <fetcher.Form method="post" className="space-y-2">
+          <input type="hidden" name="intent" value="saveDookiToken" />
+          <Label className="block" htmlFor="dooki-token">{text.dookiToken}</Label>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <Input
+              id="dooki-token"
+              name="dookiToken"
+              type="password"
+              autoComplete="new-password"
+              placeholder="dkn_live_…"
+              aria-describedby="dooki-token-hint"
+              autoFocus
+              required
+              maxLength={4096}
+              disabled={submitting}
+            />
+            <Button type="submit" disabled={submitting}>
+              {submitting && <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />}
+              {text.dookiSave}
+            </Button>
+            {editing && (
+              <Button type="button" variant="outline" disabled={submitting} onClick={() => setEditing(false)}>
+                {text.cancel}
+              </Button>
+            )}
+          </div>
+          <p id="dooki-token-hint" className="text-sm text-slate-600">{text.dookiTokenHint}</p>
+        </fetcher.Form>
+      ) : selected ? (
+        <div className="space-y-2">
+          <Label className="block" htmlFor="dooki-domain">{text.dookiDomain}</Label>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <div className="relative min-w-0 flex-1">
+              <select
+                id="dooki-domain"
+                className={cn(inputStyles, "cursor-pointer appearance-none truncate pr-10")}
+                value={selected.domain}
+                onChange={(event) => onSelect(event.target.value)}
+                disabled={submitting}
+                autoFocus
+              >
+                {certificates.map((cert) => <option key={cert.code} value={cert.domain}>{cert.domain}</option>)}
+              </select>
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-3.5 right-3 size-4 text-muted-foreground" />
+            </div>
+            <UploadDooki certificate={selected} locale={locale} primary disabled={submitting} />
+          </div>
+        </div>
+      ) : (
+        <p className="text-sm text-slate-600">{text.dookiEmpty}</p>
+      )}
+    </section>
+  );
+}
+
 function DookiAutoSync({ certificate, locale }: { certificate: Certificate; locale: Locale }) {
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
@@ -530,7 +656,12 @@ function DookiAutoSync({ certificate, locale }: { certificate: Certificate; loca
   );
 }
 
-function UploadDooki({ certificate, locale }: { certificate: Certificate; locale: Locale }) {
+function UploadDooki({ certificate, locale, primary, disabled }: {
+  certificate: Certificate;
+  locale: Locale;
+  primary?: boolean;
+  disabled?: boolean;
+}) {
   const text = messages[locale].certificates;
   const fetcher = useFetcher<ActionResult>();
   useActionToast(fetcher);
@@ -541,10 +672,10 @@ function UploadDooki({ certificate, locale }: { certificate: Certificate; locale
       <AlertDialogTrigger asChild>
         <Button
           type="button"
-          variant="outline"
-          size="sm"
-          className="max-sm:px-2 max-sm:text-xs"
-          disabled={fetcher.state !== "idle"}
+          variant={primary ? "default" : "outline"}
+          size={primary ? "default" : "sm"}
+          className={primary ? undefined : "max-sm:px-2 max-sm:text-xs"}
+          disabled={disabled || fetcher.state !== "idle"}
           title={text.dookiUpload}
           aria-label={`${submitting ? text.dookiUploading : text.dookiUpload} · ${certificate.domain}`}
         >
@@ -615,7 +746,11 @@ function coveredDomains(certificate: Certificate) {
     : [certificate.domain, `*.${certificate.domain}`];
 }
 
-function CertificateDetails({ certificate, locale }: { certificate: Certificate; locale: Locale }) {
+function CertificateDetails({ certificate, locale, onConfigureDooki }: {
+  certificate: Certificate;
+  locale: Locale;
+  onConfigureDooki: () => void;
+}) {
   const text = messages[locale].certificates;
   const { domain, code, algorithm } = certificate;
   const deleteFetcher = useFetcher<ActionResult>();
@@ -659,18 +794,23 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
         </div>
         <DownloadActions certificate={certificate} fileType="crt" fetcher={rotateFetcher} locale={locale} />
         <DownloadActions certificate={certificate} fileType="key" fetcher={rotateFetcher} locale={locale} />
-        {certificate.dookiAutoSync !== undefined && (
-          <div className="flex flex-wrap items-center justify-between gap-2 py-4">
-            <h3 className="flex items-center gap-3 text-body-medium">
-              <Cloud aria-hidden="true" className="size-10 rounded-xl bg-slate-100 p-2.5 text-slate-700" />
-              Dooki CDN
-            </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 py-4">
+          <h3 className="flex items-center gap-3 text-body-medium">
+            <Cloud aria-hidden="true" className="size-10 rounded-xl bg-slate-100 p-2.5 text-slate-700" />
+            Dooki CDN
+          </h3>
+          {certificate.dookiAutoSync === undefined ? (
+            <Button variant="outline" size="sm" onClick={onConfigureDooki}>
+              <Settings aria-hidden="true" />
+              {text.dookiConfigure}
+            </Button>
+          ) : (
             <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
               <DookiAutoSync certificate={certificate} locale={locale} />
               <UploadDooki certificate={certificate} locale={locale} />
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-2 py-3 sm:px-5">
         <ReplaceKey code={code} domain={domain} locale={locale} />
@@ -685,6 +825,11 @@ export default function CertificatesPage() {
   const text = messages[locale].certificates;
   const [query, setQuery] = useState("");
   const [domain, setDomain] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const selectDomain = (name: string) => {
+    setQuery("");
+    setDomain(name);
+  };
   const selectedRow = useRef<HTMLLabelElement>(null);
   const search = query.trim().toLowerCase();
   const matches = search
@@ -703,24 +848,37 @@ export default function CertificatesPage() {
     <div className="min-h-screen bg-slate-50 text-slate-950">
       <header className="border-b border-slate-200 bg-card">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2.5 text-title-3-semibold">
+          <div className="flex items-center gap-2.5 text-title-3-semibold max-[360px]:gap-1.5 max-[360px]:text-base">
             <span className="grid size-9 place-items-center rounded-2lg bg-[#112958] text-sky-200">
               <ShieldCheck aria-hidden="true" className="size-6" />
             </span>
             AutoSSL
           </div>
           <div className="flex items-center sm:gap-2">
-            <span className="mr-2 hidden items-center gap-2 border-r border-slate-200 pr-5 text-caption-1-medium text-slate-600 sm:flex">
+            <span className="mr-2 hidden items-center gap-2 border-r border-slate-200 pr-5 text-caption-1-medium text-slate-600 md:flex">
               <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
               {text.apiOnline}
             </span>
+            <Button
+              variant={settingsOpen ? "secondary" : "ghost"}
+              size="sm"
+              className="max-sm:px-2"
+              aria-expanded={settingsOpen}
+              aria-controls={settingsOpen ? "dooki-settings" : undefined}
+              aria-label={text.dookiSettings}
+              onClick={() => setSettingsOpen(!settingsOpen)}
+            >
+              <Settings aria-hidden="true" className="max-[375px]:hidden" />
+              <span className="hidden sm:inline">{text.dookiSettings}</span>
+              <span className="sm:hidden">Dooki</span>
+            </Button>
             <LanguageSwitcher locale={locale} />
             <Form method="post">
               <input type="hidden" name="intent" value="logout" />
-              <Button type="submit" variant="ghost" size="sm">
+              <Button type="submit" variant="ghost" size="sm" className="max-sm:px-2" aria-label={text.logout}>
                 <LogOut aria-hidden="true" />
                 <span className="hidden sm:inline">{text.logout}</span>
-                <span className="sm:hidden">{text.logoutShort}</span>
+                <span className="max-[375px]:hidden sm:hidden">{text.logoutShort}</span>
               </Button>
             </Form>
           </div>
@@ -728,14 +886,8 @@ export default function CertificatesPage() {
       </header>
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-8 lg:px-8">
-        <AddCertificateForm
-          locale={locale}
-          empty={!certificates.length}
-          onIssued={(name) => {
-            setQuery("");
-            setDomain(name);
-          }}
-        />
+        {settingsOpen && <DookiSettings selected={selected} onSelect={selectDomain} />}
+        <AddCertificateForm locale={locale} empty={!certificates.length} onIssued={selectDomain} />
         {certificates.length === 0 ? (
           <div className="px-4 py-12 text-center">
             <FileBadge aria-hidden="true" className="mx-auto size-9 text-slate-500" />
@@ -792,7 +944,14 @@ export default function CertificatesPage() {
               </div>
             </section>
             <div hidden={!matches.length}>
-              <CertificateDetails certificate={selected} locale={locale} />
+              <CertificateDetails
+                certificate={selected}
+                locale={locale}
+                onConfigureDooki={() => {
+                  setSettingsOpen(true);
+                  document.getElementById("dooki-token")?.focus();
+                }}
+              />
             </div>
             {!matches.length && (
               <div className="px-4 py-12 text-center">
