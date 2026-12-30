@@ -237,9 +237,9 @@ function CertificateActions({ locale, empty, onIssued }: {
   onIssued: (domain: string) => void;
 }) {
   const text = messages[locale].certificates;
-  const { submit, submitting, log, clear } = useIssuance(locale);
+  const issuance = useIssuance(locale);
+  const { submit, submitting, log, clear } = issuance;
   const domainRef = useRef<HTMLInputElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const issueOpen = empty || expanded || submitting;
 
@@ -248,7 +248,6 @@ function CertificateActions({ locale, empty, onIssued }: {
     onIssued(log.domain);
     domainRef.current.form?.reset();
     setExpanded(false);
-    triggerRef.current?.focus();
   }, [log, onIssued]);
 
   useEffect(() => {
@@ -262,22 +261,24 @@ function CertificateActions({ locale, empty, onIssued }: {
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">{text.resources}</h1>
           <p className="mt-1 hidden text-sm text-caption sm:block">{text.description}</p>
         </div>
-        {!empty && (
-          <Button
-            ref={triggerRef}
-            variant={issueOpen ? "outline" : "default"}
-            aria-expanded={issueOpen}
-            aria-controls="issue-panel"
-            disabled={submitting}
-            onClick={() => {
-              clear();
-              setExpanded(!expanded);
-            }}
-          >
-            {issueOpen ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
-            {issueOpen ? text.cancel : text.issueTitle}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <IssuanceLog issuance={issuance} locale={locale} />
+          {!empty && (
+            <Button
+              variant={issueOpen ? "outline" : "default"}
+              aria-expanded={issueOpen}
+              aria-controls="issue-panel"
+              disabled={submitting}
+              onClick={() => {
+                clear();
+                setExpanded(!expanded);
+              }}
+            >
+              {issueOpen ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
+              {issueOpen ? text.cancel : text.issueTitle}
+            </Button>
+          )}
+        </div>
       </div>
       <section id="issue-panel" hidden={!issueOpen} className="rounded-2xl border border-panel bg-card p-4 shadow-card sm:p-6" aria-labelledby="issue-title">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
@@ -333,13 +334,7 @@ function CertificateActions({ locale, empty, onIssued }: {
             {submitting ? text.issuing : text.issue}
           </Button>
         </form>
-        {log && !log.result?.ok && (
-          <div className="mt-4 border-t border-panel pt-2">
-            <IssuanceLog log={log} locale={locale} />
-          </div>
-        )}
       </section>
-      {log?.result?.ok && <IssuanceLog log={log} locale={locale} />}
     </>
   );
 }
@@ -854,14 +849,12 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
         <DownloadActions certificate={certificate} fileType="key" fetcher={rotateFetcher} locale={locale} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel bg-slate-50 dark:bg-background/50 px-2 py-3 sm:px-5">
-        <ReplaceKey code={code} domain={domain} locale={locale} issuance={issuance} />
+        <div className="flex flex-wrap items-center gap-2">
+          <ReplaceKey code={code} domain={domain} locale={locale} issuance={issuance} />
+          {issuance.log?.code === code && <IssuanceLog issuance={issuance} locale={locale} />}
+        </div>
         <DeleteCertificate code={code} domain={domain} fetcher={deleteFetcher} locale={locale} />
       </div>
-      {issuance.log?.code === code && (
-        <div className="border-t border-panel px-5 py-3 sm:px-8">
-          <IssuanceLog log={issuance.log} locale={locale} />
-        </div>
-      )}
     </article>
   );
 }

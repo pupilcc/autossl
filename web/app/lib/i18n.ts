@@ -31,6 +31,8 @@ export const messages = {
       unknownAction: "Unknown action.",
       operationFailed: "The operation failed. Please try again later.",
       issueLog: "Issuance log",
+      hideLog: "Hide log",
+      close: "Close",
       issueSteps: {
         start: "Starting the certificate request",
         key: "Generating the private key",
@@ -184,6 +186,8 @@ export const messages = {
       unknownAction: "未知操作。",
       operationFailed: "操作失败，请稍后重试。",
       issueLog: "签发日志",
+      hideLog: "隐藏日志",
+      close: "关闭",
       issueSteps: {
         start: "开始申请证书",
         key: "正在生成私钥",
