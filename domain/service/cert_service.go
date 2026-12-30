@@ -44,15 +44,15 @@ func ExistCert(domain string) bool {
 	return byDomain != nil
 }
 
-func CreateCert(domain, keyLength string) error {
+func CreateCert(domain, keyLength string, report func(string)) error {
 	domain = baseDomain(domain)
 	mutex := domainLock(domain)
 	mutex.Lock()
 	defer mutex.Unlock()
-	return createCert(domain, keyLength)
+	return createCert(domain, keyLength, report)
 }
 
-func createCert(domain, keyLength string) error {
+func createCert(domain, keyLength string, report func(string)) error {
 	if ExistCert(domain) {
 		return exception.CertificateExistsErr(domain)
 	}
@@ -68,7 +68,7 @@ func createCert(domain, keyLength string) error {
 		return err
 	}
 
-	err = acme.Issue(domain, keyLength)
+	err = acme.Issue(domain, keyLength, report)
 	if err != nil {
 		return err
 	}
@@ -103,7 +103,7 @@ func ImportCert(domainName string, certFile *multipart.FileHeader, keyFile *mult
 	mutex := domainLock(domainName)
 	mutex.Lock()
 	defer mutex.Unlock()
-	err := createCert(domainName, acme.DefaultKeyLength)
+	err := createCert(domainName, acme.DefaultKeyLength, nil)
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func lockCertificate(code string) (*model.Cert, func(), error) {
 	return cert, mutex.Unlock, nil
 }
 
-func RekeyCert(code, keyLength string) error {
+func RekeyCert(code, keyLength string, report func(string)) error {
 	cert, unlock, err := lockCertificate(code)
 	if err != nil {
 		return err
@@ -291,7 +291,7 @@ func RekeyCert(code, keyLength string) error {
 	if leaf == nil {
 		return errors.New("cannot read the current certificate")
 	}
-	if err := acme.Rekey(cert.Domain, code, keyLength, leaf); err != nil {
+	if err := acme.Rekey(cert.Domain, code, keyLength, leaf, report); err != nil {
 		return err
 	}
 	if _, err := syncDooki(context.Background(), cert, dookiAuto, ""); err != nil {

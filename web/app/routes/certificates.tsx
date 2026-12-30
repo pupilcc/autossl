@@ -31,6 +31,7 @@ import {
 import { toast } from "sonner";
 
 import { ConsoleSidebar } from "@/components/console-sidebar";
+import { IssuanceLog, issueError, useIssuance } from "@/components/issuance-log";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,11 +49,10 @@ import { Input, inputStyles } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   BackendError,
-  createCertificate,
   deleteCertificate,
   getDookiSettings,
   listCertificates,
-  rekeyCertificate,
+  issueCertificate,
   removeDookiToken,
   rotateDownloadCode,
   saveDookiToken,
@@ -60,6 +60,13 @@ import {
   type Certificate,
 } from "@/lib/backend.server";
 import { getLocale, messages, type Locale } from "@/lib/i18n";
+import {
+  defaultKeyAlgorithm,
+  domainPattern,
+  keyAlgorithms,
+  normalizeDomain,
+  parseIssue,
+} from "@/lib/issuance";
 import { cn } from "@/lib/utils";
 import {
   destroySessionCookie,
@@ -75,16 +82,6 @@ export type ActionResult = { ok: boolean; message: string };
 type ActionFetcher = ReturnType<typeof useFetcher<ActionResult>>;
 
 const domainCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-const domainPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const normalizeDomain = (domain: string) => domain.trim().toLowerCase().replace(/\.$/, "");
-const defaultKeyAlgorithm = "ec-384";
-const keyAlgorithms = [
-  { value: defaultKeyAlgorithm, label: "ECDSA P-384" },
-  { value: "ec-256", label: "ECDSA P-256" },
-  { value: "2048", label: "RSA 2048" },
-  { value: "3072", label: "RSA 3072" },
-  { value: "4096", label: "RSA 4096" },
-];
 
 export async function loader({ request, url }: LoaderFunctionArgs) {
   const locale = getLocale(request);
@@ -140,21 +137,15 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
       return { ok: true, message: text.dookiRemoved };
     }
 
-    const algorithm = String(formData.get("algorithm") ?? defaultKeyAlgorithm);
-    if ((intent === "create" || intent === "rekey") && !keyAlgorithms.some(option => option.value === algorithm)) {
-      return { ok: false, message: text.invalidAlgorithm };
-    }
-
-    if (intent === "create") {
-      const domain = normalizeDomain(String(formData.get("domain") ?? ""));
-      if (!domainPattern.test(domain)) return { ok: false, message: text.invalidDomain };
-
-      await createCertificate(session.token, domain, algorithm);
-      return { ok: true, message: text.created(domain) };
+    if (intent === "create" || intent === "rekey") {
+      const input = parseIssue(formData);
+      if ("error" in input) return { ok: false, message: text[input.error] };
+      await issueCertificate(session.token, input);
+      return { ok: true, message: input.intent === "create" ? text.created(input.domain) : text.rekeyed };
     }
 
     const dookiDomainAction = intent === "addDookiDomain" || intent === "removeDookiDomain";
-    if (intent === "delete" || intent === "rekey" || dookiDomainAction) {
+    if (intent === "delete" || dookiDomainAction) {
       const code = String(formData.get("code") ?? "");
       if (!/^[A-Za-z0-9_-]+$/.test(code)) {
         return { ok: false, message: text.invalidCertificate };
@@ -167,10 +158,6 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
         const adding = intent === "addDookiDomain";
         await setDookiAutoSync(session.token, code, remoteDomain, adding);
         return { ok: true, message: adding ? text.dookiDomainAdded : text.dookiDomainRemoved };
-      }
-      if (intent === "rekey") {
-        await rekeyCertificate(session.token, code, algorithm);
-        return { ok: true, message: text.rekeyed };
       }
       await deleteCertificate(session.token, code);
       return { ok: true, message: text.deleted };
@@ -197,11 +184,8 @@ export async function action({ request }: ActionFunctionArgs): Promise<ActionRes
     if (error instanceof BackendError && error.code === "certificate_busy") {
       return { ok: false, message: text.busy };
     }
-    if (error instanceof BackendError && error.code === "key_family_conflict") {
-      return { ok: false, message: text.keyFamilyConflict };
-    }
-    if (error instanceof BackendError && error.code === "acme_incorrect_txt_record") {
-      return { ok: false, message: text.incorrectTxtRecord };
+    if (error instanceof BackendError && (intent === "create" || intent === "rekey")) {
+      return { ok: false, message: issueError(locale, error.code) };
     }
     if (error instanceof BackendError && error.code && Object.hasOwn(text.dookiErrors, error.code)) {
       return { ok: false, message: text.dookiErrors[error.code as keyof typeof text.dookiErrors] };
@@ -253,21 +237,19 @@ function CertificateActions({ locale, empty, onIssued }: {
   onIssued: (domain: string) => void;
 }) {
   const text = messages[locale].certificates;
-  const fetcher = useFetcher<ActionResult>();
+  const { submit, submitting, log, clear } = useIssuance(locale);
   const domainRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const submitting = fetcher.state !== "idle";
   const issueOpen = empty || expanded || submitting;
 
-  useActionToast(fetcher, () => {
-    if (domainRef.current) {
-      onIssued(domainRef.current.value.trim().toLowerCase());
-      domainRef.current.form?.reset();
-    }
+  useEffect(() => {
+    if (!log?.result?.ok || !domainRef.current?.value) return;
+    onIssued(log.domain);
+    domainRef.current.form?.reset();
     setExpanded(false);
     triggerRef.current?.focus();
-  });
+  }, [log, onIssued]);
 
   useEffect(() => {
     if (expanded) domainRef.current?.focus();
@@ -287,7 +269,10 @@ function CertificateActions({ locale, empty, onIssued }: {
             aria-expanded={issueOpen}
             aria-controls="issue-panel"
             disabled={submitting}
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => {
+              clear();
+              setExpanded(!expanded);
+            }}
           >
             {issueOpen ? <X aria-hidden="true" /> : <Plus aria-hidden="true" />}
             {issueOpen ? text.cancel : text.issueTitle}
@@ -305,8 +290,14 @@ function CertificateActions({ locale, empty, onIssued }: {
             <span className="border-l border-input pl-2">{text.rootAndWildcard}</span>
           </div>
         </div>
-        <fetcher.Form
+        <form
           method="post"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            void submit(normalizeDomain(String(form.get("domain"))), String(form.get("algorithm")));
+          }}
+          onChange={clear}
           className="grid gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_13rem_auto]"
         >
           <input type="hidden" name="intent" value="create" />
@@ -341,8 +332,14 @@ function CertificateActions({ locale, empty, onIssued }: {
             {submitting ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
             {submitting ? text.issuing : text.issue}
           </Button>
-        </fetcher.Form>
+        </form>
+        {log && !log.result?.ok && (
+          <div className="mt-4 border-t border-panel pt-2">
+            <IssuanceLog log={log} locale={locale} />
+          </div>
+        )}
       </section>
+      {log?.result?.ok && <IssuanceLog log={log} locale={locale} />}
     </>
   );
 }
@@ -751,12 +748,15 @@ function DookiCertificates({ fetcher }: { fetcher: ActionFetcher }) {
   );
 }
 
-function ReplaceKey({ code, domain, locale }: { code: string; domain: string; locale: Locale }) {
+function ReplaceKey({ code, domain, locale, issuance }: {
+  code: string;
+  domain: string;
+  locale: Locale;
+  issuance: ReturnType<typeof useIssuance>;
+}) {
   const text = messages[locale].certificates;
-  const fetcher = useFetcher<ActionResult>();
   const algorithmRef = useRef<HTMLSelectElement>(null);
-  useActionToast(fetcher);
-  const submitting = fetcher.formData?.get("code") === code;
+  const submitting = issuance.submitting && issuance.log?.code === code;
 
   return (
     <AlertDialog>
@@ -766,7 +766,7 @@ function ReplaceKey({ code, domain, locale }: { code: string; domain: string; lo
           variant="ghost"
           size="sm"
           className="min-w-11"
-          disabled={fetcher.state !== "idle"}
+          disabled={issuance.submitting}
           title={text.rekey}
           aria-label={`${submitting ? text.rekeying : text.rekey} · ${domain}`}
         >
@@ -789,7 +789,7 @@ function ReplaceKey({ code, domain, locale }: { code: string; domain: string; lo
             disabled={submitting}
             onClick={() => {
               if (algorithmRef.current) {
-                fetcher.submit({ intent: "rekey", code, algorithm: algorithmRef.current.value }, { method: "post" });
+                void issuance.submit(domain, algorithmRef.current.value, code);
               }
             }}
           >
@@ -812,6 +812,7 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
   const { domain, code, algorithm } = certificate;
   const deleteFetcher = useFetcher<ActionResult>();
   const rotateFetcher = useFetcher<ActionResult>();
+  const issuance = useIssuance(locale);
   const { revalidate } = useRevalidator();
   useActionToast(deleteFetcher, revalidate);
   useActionToast(rotateFetcher, revalidate);
@@ -853,9 +854,14 @@ function CertificateDetails({ certificate, locale }: { certificate: Certificate;
         <DownloadActions certificate={certificate} fileType="key" fetcher={rotateFetcher} locale={locale} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel bg-slate-50 dark:bg-background/50 px-2 py-3 sm:px-5">
-        <ReplaceKey code={code} domain={domain} locale={locale} />
+        <ReplaceKey code={code} domain={domain} locale={locale} issuance={issuance} />
         <DeleteCertificate code={code} domain={domain} fetcher={deleteFetcher} locale={locale} />
       </div>
+      {issuance.log?.code === code && (
+        <div className="border-t border-panel px-5 py-3 sm:px-8">
+          <IssuanceLog log={issuance.log} locale={locale} />
+        </div>
+      )}
     </article>
   );
 }

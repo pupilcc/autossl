@@ -1,3 +1,5 @@
+import type { IssueRequest } from "./issuance";
+
 const apiBaseUrl = (process.env.AUTOSSL_API_URL ?? "http://127.0.0.1:1323").replace(
   /\/$/,
   "",
@@ -23,13 +25,13 @@ export class BackendError extends Error {
   }
 }
 
-async function backendRequest<T>(
+async function backendResponse(
   path: string,
   init: RequestInit = {},
   token?: string,
-): Promise<T> {
+): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const response = await fetch(`${apiBaseUrl}${path}`, { ...init, headers });
@@ -46,6 +48,11 @@ async function backendRequest<T>(
     throw new BackendError(message, response.status, code);
   }
 
+  return response;
+}
+
+async function backendRequest<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
+  const response = await backendResponse(path, init, token);
   if (response.status === 204 || response.headers.get("content-length") === "0") {
     return undefined as T;
   }
@@ -64,28 +71,19 @@ export function listCertificates(token: string) {
   return backendRequest<Certificate[]>("/list", {}, token);
 }
 
-export function createCertificate(token: string, domain: string, algorithm: string) {
-  return backendRequest<void>(
-    "/generate",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ domain, algorithm }),
+export function issueCertificate(token: string, input: IssueRequest, stream = false) {
+  const path = input.intent === "create" ? "/generate" : `/${encodeURIComponent(input.code)}/rekey`;
+  return backendResponse(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: stream ? "application/x-ndjson" : "application/json",
     },
-    token,
-  );
-}
-
-export function rekeyCertificate(token: string, code: string, algorithm: string) {
-  return backendRequest<void>(
-    `/${encodeURIComponent(code)}/rekey`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ algorithm }),
-    },
-    token,
-  );
+    body: JSON.stringify({
+      domain: input.intent === "create" ? input.domain : undefined,
+      algorithm: input.algorithm,
+    }),
+  }, token);
 }
 
 export function getDookiSettings(token: string) {

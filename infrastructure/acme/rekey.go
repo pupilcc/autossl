@@ -49,7 +49,7 @@ func File(name, code, ext string) string {
 	return filepath.Join(CertPath, code+ext)
 }
 
-func Rekey(name, code, keyLength string, old *x509.Certificate) error {
+func Rekey(name, code, keyLength string, old *x509.Certificate, report func(string)) error {
 	renewalLock.RLock()
 	defer renewalLock.RUnlock()
 
@@ -94,7 +94,7 @@ func Rekey(name, code, keyLength string, old *x509.Certificate) error {
 		}
 	}()
 
-	if err := issue(name, domains, keyLength, version); err != nil {
+	if err := issue(name, domains, keyLength, version, report); err != nil {
 		return err
 	}
 	state := filepath.Join(version, dir)

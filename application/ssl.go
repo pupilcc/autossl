@@ -7,9 +7,11 @@ import (
 	"autossl/infrastructure/dooki"
 	"autossl/infrastructure/ent"
 	"autossl/infrastructure/exception"
+	"encoding/json"
 	"errors"
 	"github.com/labstack/echo/v4"
 	"net/http"
+	"time"
 )
 
 func bindCertCommand(c echo.Context) (model.CertCommand, error) {
@@ -35,16 +37,12 @@ func Generate(c echo.Context) error {
 	exist := service.ExistCert(certCommand.Domain)
 	if exist {
 		err := exception.CertificateExistsErr(certCommand.Domain)
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return c.JSON(http.StatusBadRequest, echo.Map{"code": "certificate_exists", "message": err.Error()})
 	}
 
-	// Create ssl
-	err = service.CreateCert(certCommand.Domain, certCommand.Algorithm)
-	if err != nil {
-		return certificateIssueError(c, err)
-	}
-
-	return c.NoContent(http.StatusOK)
+	return runCertificateIssue(c, http.StatusOK, func(report func(string)) error {
+		return service.CreateCert(certCommand.Domain, certCommand.Algorithm, report)
+	})
 }
 
 func RekeyCert(c echo.Context) error {
@@ -52,16 +50,39 @@ func RekeyCert(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := service.RekeyCert(c.Param("code"), certCommand.Algorithm); err != nil {
-		if errors.Is(err, acme.ErrKeyFamilyConflict) {
-			return c.JSON(http.StatusConflict, echo.Map{"code": "key_family_conflict", "message": acme.ErrKeyFamilyConflict.Error()})
+	return runCertificateIssue(c, http.StatusNoContent, func(report func(string)) error {
+		return service.RekeyCert(c.Param("code"), certCommand.Algorithm, report)
+	})
+}
+
+func runCertificateIssue(c echo.Context, success int, run func(func(string)) error) error {
+	if c.Request().Header.Get("Accept") != "application/x-ndjson" {
+		if err := run(func(string) {}); err != nil {
+			return certificateIssueError(c, err)
 		}
-		if errors.Is(err, service.ErrDookiRekey) {
-			return c.JSON(http.StatusBadGateway, echo.Map{"code": "dooki_rekey_sync_failed", "message": service.ErrDookiRekey.Error()})
-		}
-		return certificateIssueError(c, err)
+		return c.NoContent(success)
 	}
-	return c.NoContent(http.StatusNoContent)
+
+	response := c.Response()
+	response.Header().Set("Content-Type", "application/x-ndjson")
+	response.Header().Set("Cache-Control", "no-store, no-transform")
+	response.Header().Set("X-Accel-Buffering", "no")
+	encoder := json.NewEncoder(response)
+	report := func(step string) {
+		if err := encoder.Encode(echo.Map{"step": step, "time": time.Now().UnixMilli()}); err == nil {
+			response.Flush()
+		}
+	}
+	report("start")
+	err := run(report)
+	result := echo.Map{}
+	if err != nil {
+		_, result = issueFailure(err)
+		delete(result, "message")
+	}
+	result["ok"] = err == nil
+	result["time"] = time.Now().UnixMilli()
+	return encoder.Encode(result)
 }
 
 func DookiSettings(c echo.Context) error {
@@ -149,16 +170,30 @@ func dookiError(c echo.Context, err error) error {
 }
 
 func certificateIssueError(c echo.Context, err error) error {
-	if errors.Is(err, service.ErrCertificateBusy) {
-		return c.JSON(http.StatusConflict, echo.Map{"code": "certificate_busy", "message": err.Error()})
+	status, result := issueFailure(err)
+	return c.JSON(status, result)
+}
+
+func issueFailure(err error) (int, echo.Map) {
+	var dns *acme.DNSValidationError
+	switch {
+	case errors.Is(err, service.ErrCertificateBusy):
+		return http.StatusConflict, echo.Map{"code": "certificate_busy", "message": service.ErrCertificateBusy.Error()}
+	case errors.Is(err, acme.ErrKeyFamilyConflict):
+		return http.StatusConflict, echo.Map{"code": "key_family_conflict", "message": acme.ErrKeyFamilyConflict.Error()}
+	case errors.Is(err, service.ErrDookiRekey):
+		return http.StatusBadGateway, echo.Map{"code": "dooki_rekey_sync_failed", "message": service.ErrDookiRekey.Error()}
+	case errors.As(err, &dns):
+		code := "acme_incorrect_txt_record"
+		if errors.Is(dns, acme.ErrDNSNXDomain) {
+			code = "acme_dns_nxdomain"
+		}
+		return http.StatusBadRequest, echo.Map{
+			"code": code, "message": dns.Error(), "record": dns.Record, "target": dns.Target,
+		}
+	default:
+		return http.StatusBadRequest, echo.Map{"code": "issuance_failed", "message": err.Error()}
 	}
-	if errors.Is(err, acme.ErrIncorrectTXTRecord) {
-		return c.JSON(http.StatusBadRequest, echo.Map{
-			"code":    "acme_incorrect_txt_record",
-			"message": err.Error(),
-		})
-	}
-	return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 }
 
 func ListCert(c echo.Context) error {

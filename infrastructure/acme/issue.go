@@ -1,7 +1,6 @@
 package acme
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -34,11 +33,11 @@ func ParseKeyLength(value string) (string, error) {
 	}
 }
 
-func Issue(name, keyLength string) error {
-	return issue(name, []string{name, "*." + name}, keyLength, "")
+func Issue(name, keyLength string, report func(string)) error {
+	return issue(name, []string{name, "*." + name}, keyLength, "", report)
 }
 
-func issue(name string, domains []string, keyLength, certHome string) error {
+func issue(name string, domains []string, keyLength, certHome string, report func(string)) error {
 	dns := os.Getenv("ACME_DNS")
 	alias := os.Getenv("ACME_ALIAS")
 	if strings.EqualFold(os.Getenv("ACME_ALIAS_PER_DOMAIN"), "true") {
@@ -55,10 +54,13 @@ func issue(name string, domains []string, keyLength, certHome string) error {
 	}
 
 	logger.Info("command", zap.String("Running command:", strings.Join(cmd.Args, " ")))
-	err := execIssue(cmd)
+	err := execIssue(cmd, &issueOutput{domains: domains, alias: alias, report: report})
 	if err != nil {
 		logger.Error("acme.Issue() running command failed", zap.String("error:", err.Error()))
 		return err
+	}
+	if report != nil {
+		report("install")
 	}
 	return nil
 }
@@ -96,7 +98,7 @@ func install(name, prefix, keyLength, certHome string) error {
 	}
 	cmd := exec.Command(filepath.Join(usr.HomeDir, ".acme.sh/acme.sh"), args...)
 	logger.Info("command", zap.String("Running command:", strings.Join(cmd.Args, " ")))
-	return execIssue(cmd)
+	return execIssue(cmd, nil)
 }
 
 func Remove(name, code string) error {
@@ -119,7 +121,7 @@ func Cron() error {
 	defer renewalLock.Unlock()
 	cmd := exec.Command(filepath.Join(usr.HomeDir, ".acme.sh/acme.sh"), "--cron", "--home", filepath.Join(usr.HomeDir, ".acme.sh"))
 	logger.Info("command", zap.String("Running command:", strings.Join(cmd.Args, " ")))
-	return execIssue(cmd)
+	return execIssue(cmd, nil)
 }
 
 // isCronOperation checks if the command is a cron operation
@@ -127,7 +129,7 @@ func isCronOperation(cmd *exec.Cmd) bool {
 	return slices.Contains(cmd.Args, "--cron")
 }
 
-func execIssue(cmd *exec.Cmd) error {
+func execIssue(cmd *exec.Cmd, output *issueOutput) error {
 	header, err := os.CreateTemp("", "autossl-acme-header-*")
 	if err != nil {
 		return err
@@ -136,14 +138,19 @@ func execIssue(cmd *exec.Cmd) error {
 	defer os.Remove(header.Name())
 
 	cmd.Env = append(cmd.Environ(), "HTTP_HEADER="+header.Name())
-	var output bytes.Buffer
-	stream := io.MultiWriter(os.Stdout, &output)
+	if output == nil {
+		output = &issueOutput{}
+	}
+	stream := io.MultiWriter(os.Stdout, output)
 	cmd.Stdout = stream
 	cmd.Stderr = stream
 	err = cmd.Run()
+	if len(output.pending) > 0 {
+		output.line(string(output.pending))
+	}
 	if err != nil {
-		if strings.Contains(output.String(), "Incorrect TXT record") {
-			return ErrIncorrectTXTRecord
+		if output.err != nil {
+			return output.err
 		}
 		// Check if this is a cron operation and exit status is 1
 		// acme.sh returns exit status 1 when no certificates need renewal during cron
